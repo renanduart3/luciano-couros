@@ -1,5 +1,19 @@
 # Histórico de versões
 
+## 1.49.0 — 04/12/2026
+
+- Recibo de pagamento (vale e ordem): na linha **Total vales** aparece a média das datas de emissão; na linha **Total pagamentos**, a média das datas dos pagamentos. Logo abaixo, a nova linha **Média dias** mostra quantos dias separam as duas médias. Títulos recusados não entram na média. O mesmo recibo aparece nos detalhes do vale e da ordem.
+- Vale que está numa ordem de cobrança: uma faixa azul no topo, em todas as abas, avisa "Vale vinculado à ordem de cobrança #N", com os botões **Ver comprovante** e **Abrir ordem**. A aba Recebimentos do vale passa a mostrar o comprovante da ordem; "Ver só este vale" volta ao recibo individual. O aviso aparece também quando a ordem já foi finalizada.
+- Detalhe da ordem: aviso de que os vales listados são pagos e alterados pela ordem, e onde fica o comprovante.
+- Cadastro de clientes: a lista ficava em ordem "maiúsculas primeiro", então um cliente renomeado (ex.: "bruno" para "BRUNO") pulava para outra página e parecia sumir. Agora a ordem ignora maiúsculas e acentos, e depois de renomear a lista já mostra o cliente com o nome novo.
+- Busca de clientes ignora acentos e espaços extras ("joao" encontra "JOÃO") e acha CPF/CNPJ e telefone com ou sem pontuação. Vale para o cadastro, a carteira e os pagamentos.
+- Editar um cliente por uma tela que não envia o campo "ativo" não inativa mais o cliente.
+- Compras: a data de hoje vinha como a de amanhã quando a compra era lançada depois das 21h. Corrigido.
+- Compras: item com custo vazio ou zero não é mais aceito, porque zerava o custo do produto.
+- Compras: botão **Pagar total** ao lado do valor pago, e mensagem mais clara quando o valor pago é menor que o total.
+- Compras: uma compra lançada com data antiga não troca mais o custo do fornecedor pelo dessa compra; vale o da compra mais recente.
+- Compras: pagamento de vale de compra exige data válida e forma de pagamento conhecida; vencimento inválido é recusado, e a edição de compra com saldo exige vencimento.
+
 ## 1.48.1 — 27/11/2026
 
 - Configurações → Usuários e senha de operação mais simples: trocar a senha de operação é só digitar a nova duas vezes e salvar. Menos texto na tela.

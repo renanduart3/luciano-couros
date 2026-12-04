@@ -2196,11 +2196,16 @@ app.put("/api/fornecedores/:id", (req, res) => {
     if (referenciaExistente) {
       return res.status(409).json({ error: "Já existe outro fornecedor com esta referência." });
     }
+    const atual = queryOne<{ ativo: number; isWhatsapp: number }>("SELECT ativo, isWhatsapp FROM fornecedores WHERE id = ? AND deletedAt IS NULL", [id]);
+    if (!atual) return res.status(404).json({ error: "Fornecedor não encontrado." });
+    // Campo não enviado mantém o valor atual: editar o nome não pode inativar o fornecedor.
     execute(
       `UPDATE fornecedores
        SET nome = ?, referencia = ?, telefone = ?, documento = ?, observacoes = ?, ativo = ?, isWhatsapp = ?, updatedAt = CURRENT_TIMESTAMP
        WHERE id = ? AND deletedAt IS NULL`,
-      [nome, referencia, telefone || null, documento || null, observacoes || null, ativo ? 1 : 0, isWhatsapp !== undefined ? (isWhatsapp ? 1 : 0) : 0, id]
+      [nome, referencia, telefone || null, documento || null, observacoes || null,
+        ativo === undefined || ativo === null ? atual.ativo : (Number(ativo) ? 1 : 0),
+        isWhatsapp === undefined || isWhatsapp === null ? atual.isWhatsapp : (Number(isWhatsapp) ? 1 : 0), id]
     );
     const updated = queryOne("SELECT * FROM fornecedores WHERE id = ?", [id]);
     res.json(updated);
@@ -2639,6 +2644,8 @@ app.put("/api/produtos/:id", (req, res) => {
       Number(custoPadrao),
       Number(precoVendaPadrao)
     );
+    const atual = queryOne<{ ativo: number }>("SELECT ativo FROM produtos WHERE id = ? AND deletedAt IS NULL", [id]);
+    if (!atual) return res.status(404).json({ error: "Material não encontrado." });
     runInTransaction(() => {
       execute(
         `UPDATE produtos
@@ -2654,7 +2661,8 @@ app.put("/api/produtos/:id", (req, res) => {
           Number(custoPadrao),
           unidade,
           unidade,
-          ativo ? 1 : 0,
+          // Campo não enviado mantém o valor atual: editar o material não pode inativá-lo.
+          ativo === undefined || ativo === null ? atual.ativo : (Number(ativo) ? 1 : 0),
           id
         ]
       );

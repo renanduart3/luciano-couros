@@ -57,6 +57,19 @@ async function main() {
     // Compras
     const fornecedor = await request('POST', '/fornecedores', { nome: 'Curtume', referencia: 'CUR' });
     const produto = await request('POST', '/produtos', { nome: 'Couro', unidade: 'metro', precoVendaPadrao: 50, custoPadrao: 10 });
+    // Fornecedor e material editados sem "ativo"/"isWhatsapp" mantêm os valores atuais.
+    await request('PUT', `/fornecedores/${fornecedor.id}`, { nome: 'Curtume', referencia: 'CUR', isWhatsapp: 1 });
+    const fornecedorRenomeado = await request('PUT', `/fornecedores/${fornecedor.id}`, { nome: 'CURTUME NOVO', referencia: 'CUR' });
+    assert.equal(fornecedorRenomeado.ativo, 1);
+    assert.equal(fornecedorRenomeado.isWhatsapp, 1);
+    assert.equal((await request('PUT', `/fornecedores/${fornecedor.id}`, { nome: 'CURTUME NOVO', referencia: 'CUR', ativo: 0 })).ativo, 0);
+    assert.equal((await request('PUT', `/fornecedores/${fornecedor.id}`, { nome: 'CURTUME NOVO', referencia: 'CUR', ativo: 1 })).ativo, 1);
+    await request('PUT', '/fornecedores/for_inexistente', { nome: 'X', referencia: 'XX' }, 404);
+    const produtoRenomeado = await request('PUT', `/produtos/${produto.id}`, { nome: 'Couro novo', unidade: 'metro', precoVendaPadrao: 50, custoPadrao: 10 });
+    assert.equal(produtoRenomeado.ativo, 1);
+    assert.equal((await request('PUT', `/produtos/${produto.id}`, { nome: 'Couro novo', unidade: 'metro', precoVendaPadrao: 50, custoPadrao: 10, ativo: 0 })).ativo, 0);
+    assert.equal((await request('PUT', `/produtos/${produto.id}`, { nome: 'Couro', unidade: 'metro', precoVendaPadrao: 50, custoPadrao: 10, ativo: true })).ativo, 1);
+    await request('PUT', '/produtos/prod_inexistente', { nome: 'X', unidade: 'metro', precoVendaPadrao: 1, custoPadrao: 1 }, 404);
     const item = custo => [{ produtoId: produto.id, quantidade: 2, unidade: 'metro', custoUnitario: custo }];
     const recente = await request('POST', '/compras', { fornecedorId: fornecedor.id, data: '2026-11-20', valorPago: 60, formaPagamento: 'pix', items: item(30) });
     assert.equal(recente.status, 'paga');
@@ -79,7 +92,7 @@ async function main() {
     // Edição com saldo pendente exige vencimento.
     await request('PUT', `/compras/${vale.id}`, { updatedAt: pago.compra.updatedAt, data: '2026-11-21', items: item(30) }, 400);
     await request('PUT', `/compras/${vale.id}`, { updatedAt: pago.compra.updatedAt, data: '2026-11-21', vencimento: '2026-12-28', items: item(30) });
-    console.log('OK: cliente renomeado continua ativo e em ordem alfabética; compras com custo pela data, vencimento e pagamento validados.');
+    console.log('OK: cliente, fornecedor e material editados continuam ativos; cliente renomeado na ordem alfabética; compras com custo pela data, vencimento e pagamento validados.');
   } catch (error) { console.error(logs.slice(-3000)); throw error; }
   finally { child.kill(); }
 }

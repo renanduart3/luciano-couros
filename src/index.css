@@ -794,6 +794,9 @@ body main .payment-compact button {
 .payment-receipt-section .strong { font-weight: 600; }
 .payment-receipt-section .empty { padding: 4mm; text-align: center; color: #64748b; font-weight: 700; }
 .payment-receipt-section tfoot { background: white; font-weight: 700; }
+.payment-receipt-section tfoot .payment-receipt-average { white-space: nowrap; }
+.payment-receipt-section tfoot .payment-receipt-average > span { font-size: 0.85em; font-weight: 600; color: #475569; }
+.payment-receipt-section tfoot .payment-receipt-average-days td { border-top: 1px solid #cbd5e1; }
 .payment-receipt-section tr.rejected { background: white; color: #111827; text-decoration: line-through; }
 .payment-receipt-orders { margin: 0; border: 0.2mm solid #94a3b8; border-top: 0; padding: 1.5mm 2mm; font-size: 7pt; font-weight: 800; }
 

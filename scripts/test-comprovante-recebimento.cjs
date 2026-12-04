@@ -24,12 +24,13 @@ const recibo = {
     valorRecebido: 1200, bonusUtilizado: 0, titulos: [], statusPagamento: 'compensado' }],
 };
 const html = mod.exports.render(recibo);
-assert.match(html, /<tfoot><tr><td colSpan="4">TOTAL PAGAMENTOS<\/td><td class="number">R\$\s*1\.200,00/);
+assert.match(html, /<tfoot><tr><td colSpan="2">TOTAL PAGAMENTOS<\/td><td class="payment-receipt-average"><span>MÉDIA<\/span> \d{2}\/\d{2}\/\d{4}<\/td><td><\/td><td class="number">R\$\s*1\.200,00/);
 assert.match(html, /<th>VALE<\/th><th>Nº VALE<\/th><th>DATA EMISSÃO<\/th>/);
 assert.match(html, /<td>09\/10\/2026<\/td>/);
-assert.match(html, /TOTAL VALES<\/td><td class="number">R\$\s*1\.553,40/);
+assert.match(html, /TOTAL VALES<\/td>.*?<td class="number">R\$\s*1\.553,40/);
 conferirResumo(html, '1\\.553,40', '1\\.200,00', '353,40', '0,00');
 assert.doesNotMatch(html, /VALOR VALE|TOTAL PAGO/);
+assert.match(html, /MÉDIA DIAS<\/td><td>-?\d+ dias?<\/td>/);
 assert.equal((html.match(/R\$\s*1\.200,00/g) || []).length, 3);
 
 const creditoDeDevolucao = mod.exports.render({ ...recibo, bonusGeradoVale: 380 });
@@ -51,21 +52,21 @@ const excedente = {
 };
 const htmlExcedente = mod.exports.render(excedente);
 assert.match(htmlExcedente, /class="number strong">R\$\s*9\.000,00/);
-assert.match(htmlExcedente, /TOTAL PAGAMENTOS<\/td><td class="number">R\$\s*9\.000,00/);
+assert.match(htmlExcedente, /TOTAL PAGAMENTOS<\/td>.*?<td class="number">R\$\s*9\.000,00/);
 conferirResumo(htmlExcedente, '8\\.170,20', '9\\.000,00', '0,00', '829,80');
 const varios = mod.exports.render({ ...excedente, pagamentosVale: [
   { ...excedente.pagamentosVale[0], id: 'primeiro', valorRecebido: 1000, valorNoVale: 1000, valorAplicado: 1000, alocacoes: [{ vendaId: 'vale174', valor: 1000 }] },
   { ...excedente.pagamentosVale[0], id: 'segundo', valorRecebido: 8000, valorNoVale: 7170.2, valorAplicado: 7170.2, alocacoes: [{ vendaId: 'vale174', valor: 7170.2 }] },
 ] });
-assert.match(varios, /TOTAL PAGAMENTOS<\/td><td class="number">R\$\s*9\.000,00/);
+assert.match(varios, /TOTAL PAGAMENTOS<\/td>.*?<td class="number">R\$\s*9\.000,00/);
 const compartilhado = { ...excedente.pagamentosVale[0], valorRecebido: 120, bonusUtilizado: 20, valorAplicado: 100, valorNoVale: 40,
   alocacoes: [{ vendaId: 'vale174', valor: 40 }, { vendaId: 'outro', valor: 60 }] };
 const rateado = mod.exports.render({ ...excedente, pagamentosVale: [compartilhado] });
-assert.match(rateado, /TOTAL PAGAMENTOS<\/td><td class="number">R\$\s*56,00/);
+assert.match(rateado, /TOTAL PAGAMENTOS<\/td>.*?<td class="number">R\$\s*56,00/);
 assert.match(rateado, /BÔNUS UTILIZADO<\/td>.*?R\$\s*8,00/);
 const ordemExcedente = mod.exports.render({ ...excedente, resumoOrdem: { id: 'ordem', numero: 15, saldo: 0 },
   pagamentosVale: [{ ...excedente.pagamentosVale[0], ordemCobrancaId: 'ordem' }] });
-assert.match(ordemExcedente, /TOTAL PAGAMENTOS<\/td><td class="number">R\$\s*9\.000,00/);
+assert.match(ordemExcedente, /TOTAL PAGAMENTOS<\/td>.*?<td class="number">R\$\s*9\.000,00/);
 
 const ordem = mod.exports.render({ ...recibo, resumoOrdem: { numero: 12, totalOriginal: 1553.4, saldo: 353.4, valeDevedor: 811 } });
 assert.doesNotMatch(ordem, /VALOR DA ORDEM/);
@@ -78,8 +79,8 @@ const ordem19 = mod.exports.render({ ...recibo,
     { numeroSequencial: 154, data: '2026-08-21', valorVale: 481.8, saldoAntes: 0, saldoDepois: 0 },
   ],
 });
-assert.match(ordem19, /TOTAL VALES<\/td><td class="number">R\$\s*2\.903,20/);
-assert.match(ordem19, /TOTAL PAGAMENTOS<\/td><td class="number">R\$\s*1\.200,00/);
+assert.match(ordem19, /TOTAL VALES<\/td>.*?<td class="number">R\$\s*2\.903,20/);
+assert.match(ordem19, /TOTAL PAGAMENTOS<\/td>.*?<td class="number">R\$\s*1\.200,00/);
 conferirResumo(ordem19, '2\\.903,20', '1\\.200,00', '1\\.703,20', '0,00');
 assert.doesNotMatch(ordem19, /<td colSpan="4">DEVEDOR<\/td>/);
 assert.doesNotMatch(ordem19, /VALOR DA ORDEM|TOTAL PAGO/);

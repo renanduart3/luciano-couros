@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { Compra, Fornecedor, FornecedorProduto, OrcamentoCompra, Produto } from "../types";
 import { api } from "../lib/api";
-import { formatCurrency, formatDate, formatDecimal, parseBrazilianNumber } from "../lib/utils";
+import { formatCurrency, formatDate, formatDecimal, parseBrazilianNumber, todayLocalIso } from "../lib/utils";
 import { Pagination, paginate } from "./Pagination";
 import { useConfirmacao } from "./ConfirmacaoDialog";
 import { OrcamentoCompraComprovante } from "./OrcamentoCompraComprovante";
@@ -22,11 +22,12 @@ type ItemRascunho = {
 };
 type ProdutoSelecionavel = Pick<Produto, "id" | "nome" | "codigo" | "unidade" | "custoPadrao">;
 
-const hoje = () => new Date().toISOString().split("T")[0];
+// Data local: com toISOString (UTC) a compra lançada depois das 21h saía com a data de amanhã.
+const hoje = todayLocalIso;
 const emDias = (dias: number) => {
   const data = new Date();
   data.setDate(data.getDate() + dias);
-  return data.toISOString().split("T")[0];
+  return new Date(data.getTime() - data.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 };
 const numeroBR = (valor: number) => String(valor).replace(".", ",");
 const PAGE_SIZE = 10;
@@ -288,7 +289,8 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
   const validarItens = (items: ItemRascunho[], desconto: number, subtotal: number) => {
     const validos = itensValidos(items);
     if (validos.length === 0) return "Informe a quantidade de pelo menos um produto.";
-    if (validos.some((item) => parseBrazilianNumber(item.custo) < 0)) return "Revise os custos informados.";
+    const semCusto = validos.find((item) => !(parseBrazilianNumber(item.custo) > 0));
+    if (semCusto) return `Informe o custo de ${semCusto.nome}. Custo zerado altera o custo do produto.`;
     if (desconto < 0 || desconto > subtotal) return "O desconto não pode superar o subtotal.";
     return null;
   };
@@ -359,7 +361,9 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
     const pago = compraEmEdicao ? Number(compraEmEdicao.valorPago) : parseBrazilianNumber(valorPago);
     if (pago < 0 || pago > totaisCompra.total) return setMensagem({ tipo: "erro", texto: "O valor pago deve estar entre zero e o total." });
     if (!compraEmEdicao && formaPagamento === "vale" && pago >= totaisCompra.total - 0.005) return setMensagem({ tipo: "erro", texto: "O Vale precisa possuir saldo pendente. Para uma compra totalmente paga, escolha outra forma." });
-    if (pago < totaisCompra.total && !vencimento) return setMensagem({ tipo: "erro", texto: "Informe o vencimento do saldo pendente." });
+    if (pago < totaisCompra.total - 0.005 && !vencimento) return setMensagem({ tipo: "erro", texto: compraEmEdicao || formaPagamento === "vale"
+      ? "Informe o vencimento do saldo pendente."
+      : `O valor pago (${formatCurrency(pago)}) é menor que o total (${formatCurrency(totaisCompra.total)}). Clique em "Pagar total" ou informe o vencimento do restante.` });
     setSalvando(true);
     try {
       const items = itensValidos(compraItems).map((item) => ({ produtoId: item.produtoId, quantidade: parseBrazilianNumber(item.quantidade), unidade: item.unidade, custoUnitario: parseBrazilianNumber(item.custo) }));
@@ -548,7 +552,7 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
             <p role="alert" className="text-sm text-red-800">{erroProdutosCompra} <button type="button" className="font-bold underline" onClick={carregarProdutosCompra}>Tentar novamente</button></p>
           ) : <p className="text-sm text-slate-500">Carregando a busca de produtos…</p>}
           {compraItems.length === 0 ? <div className="rounded-lg border border-dashed border-amber-300 p-8 text-center text-sm font-bold text-slate-500">Carregue um orçamento, os produtos das últimas cinco compras ou pesquise um produto.</div> : renderTabelaItens("compra", compraItems)}
-          <div className="grid gap-3 xl:grid-cols-[1fr_340px]"><div className="space-y-2"><textarea rows={2} value={compraObservacao} onChange={(event) => setCompraObservacao(event.target.value)} placeholder="Nota fiscal, prazo ou observações..." className="w-full rounded-lg border border-amber-200 p-3 text-sm"/><div className="grid gap-2 sm:grid-cols-3"><label className="text-xs font-bold">{compraEmEdicao ? "Pago já registrado" : "Valor pago agora"}<input disabled={Boolean(compraEmEdicao)} value={valorPago} onChange={(event) => setValorPago(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 disabled:bg-slate-100"/></label><label className="text-xs font-bold">Forma / condição<select disabled={Boolean(compraEmEdicao)} value={formaPagamento} onChange={(event) => { const forma = event.target.value; setFormaPagamento(forma); if (forma === "vale" && !vencimento) setVencimento(emDias(30)); }} className="mt-1 w-full rounded-lg border px-3 py-2 disabled:bg-slate-100"><option value="pix">PIX</option><option value="dinheiro">Dinheiro</option><option value="boleto">Boleto</option><option value="transferencia">Transferência</option><option value="cartao">Cartão</option><option value="vale">Vale — pagar depois</option></select></label><label className="text-xs font-bold">Vencimento do saldo<input type="date" value={vencimento} onChange={(event) => setVencimento(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2"/></label></div>{!compraEmEdicao && formaPagamento === "vale" && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">O restante ficará no vale.</p>}</div><div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm"><div className="flex justify-between"><span>Subtotal</span><strong>{formatCurrency(totaisCompra.subtotal)}</strong></div><label className="flex items-center justify-between">Desconto<input value={compraDesconto} onChange={(event) => setCompraDesconto(event.target.value)} className="w-24 rounded border px-2 py-1 text-right"/></label><div className="flex justify-between border-t border-amber-200 pt-2 text-base"><strong>Total</strong><strong>{formatCurrency(totaisCompra.total)}</strong></div><button type="button" disabled={salvando} onClick={finalizarCompra} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-700 px-4 py-3 text-sm font-black text-white disabled:opacity-50"><Save size={17}/>{compraEmEdicao ? "Salvar alterações" : "Finalizar compra"}</button></div></div>
+          <div className="grid gap-3 xl:grid-cols-[1fr_340px]"><div className="space-y-2"><textarea rows={2} value={compraObservacao} onChange={(event) => setCompraObservacao(event.target.value)} placeholder="Nota fiscal, prazo ou observações..." className="w-full rounded-lg border border-amber-200 p-3 text-sm"/><div className="grid gap-2 sm:grid-cols-3"><label className="text-xs font-bold">{compraEmEdicao ? "Pago já registrado" : "Valor pago agora"}<span className="mt-1 flex gap-1"><input disabled={Boolean(compraEmEdicao)} inputMode="decimal" value={valorPago} onChange={(event) => setValorPago(event.target.value)} className="min-w-0 flex-1 rounded-lg border px-3 py-2 disabled:bg-slate-100"/>{!compraEmEdicao && formaPagamento !== "vale" && <button type="button" onClick={() => setValorPago(numeroBR(Math.round(totaisCompra.total * 100) / 100))} className="shrink-0 rounded-lg border border-amber-300 bg-white px-2 text-[10px] font-black uppercase text-amber-900">Pagar total</button>}</span></label><label className="text-xs font-bold">Forma / condição<select disabled={Boolean(compraEmEdicao)} value={formaPagamento} onChange={(event) => { const forma = event.target.value; setFormaPagamento(forma); if (forma === "vale" && !vencimento) setVencimento(emDias(30)); }} className="mt-1 w-full rounded-lg border px-3 py-2 disabled:bg-slate-100"><option value="pix">PIX</option><option value="dinheiro">Dinheiro</option><option value="boleto">Boleto</option><option value="transferencia">Transferência</option><option value="cartao">Cartão</option><option value="vale">Vale — pagar depois</option></select></label><label className="text-xs font-bold">Vencimento do saldo<input type="date" value={vencimento} onChange={(event) => setVencimento(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2"/></label></div>{!compraEmEdicao && formaPagamento === "vale" && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">O restante ficará no vale.</p>}</div><div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm"><div className="flex justify-between"><span>Subtotal</span><strong>{formatCurrency(totaisCompra.subtotal)}</strong></div><label className="flex items-center justify-between">Desconto<input value={compraDesconto} onChange={(event) => setCompraDesconto(event.target.value)} className="w-24 rounded border px-2 py-1 text-right"/></label><div className="flex justify-between border-t border-amber-200 pt-2 text-base"><strong>Total</strong><strong>{formatCurrency(totaisCompra.total)}</strong></div><button type="button" disabled={salvando} onClick={finalizarCompra} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-700 px-4 py-3 text-sm font-black text-white disabled:opacity-50"><Save size={17}/>{compraEmEdicao ? "Salvar alterações" : "Finalizar compra"}</button></div></div>
         </div></section>
       </div>}
 

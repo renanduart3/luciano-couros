@@ -12,6 +12,7 @@ import { ComprovanteRecebimentoModal } from "./ComprovanteRecebimentoModal";
 import { AutorizacaoGerenteModal } from "./AutorizacaoGerenteModal";
 
 import { distribuirCentavos } from "../lib/distribuicaoPagamento";
+import { clienteCorrespondeBusca } from "../lib/buscaCliente";
 
 interface CarteiraClienteViewProps {
   onRefreshStats?: () => void;
@@ -74,11 +75,8 @@ export function CarteiraClienteView({ onRefreshStats, clienteInicialId, onRecebi
   }, [clienteInicialId]);
 
   const clientesFiltrados = useMemo(() => {
-    const termo = busca.trim().toLowerCase();
-    if (!termo) return clientes;
-    return clientes.filter((cliente) =>
-      cliente.nome.toLowerCase().includes(termo) || (cliente.telefone || "").includes(termo)
-    );
+    if (!busca.trim()) return clientes;
+    return clientes.filter((cliente) => clienteCorrespondeBusca(cliente, busca));
   }, [busca, clientes]);
 
   const valorParaDistribuir = parseBrazilianNumber(valorRecebido);

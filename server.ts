@@ -1516,7 +1516,10 @@ app.get("/api/dashboard", (req, res) => {
 // 3. CLIENTES
 app.get("/api/clientes", (req, res) => {
   try {
-    const rows = queryAll("SELECT * FROM clientes WHERE deletedAt IS NULL ORDER BY nome ASC");
+    // Ordem alfabética sem diferenciar maiúsculas e acentos: ao renomear "bruno" para
+    // "BRUNO", o cliente continua no mesmo lugar da lista.
+    const rows = queryAll<any>("SELECT * FROM clientes WHERE deletedAt IS NULL")
+      .sort((a, b) => String(a.nome || "").trim().localeCompare(String(b.nome || "").trim(), "pt-BR", { sensitivity: "base" }));
     res.json(rows);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
@@ -1548,7 +1551,8 @@ app.get("/api/clientes/por-documento", (req, res) => {
 
 app.post("/api/clientes", (req, res) => {
   try {
-    const { nome, telefone, documento, endereco, observacoes, ativo, isWhatsapp } = req.body;
+    const { telefone, documento, endereco, observacoes, ativo, isWhatsapp } = req.body;
+    const nome = String(req.body?.nome || "").replace(/\s+/g, " ").trim();
     if (!nome) {
       return res.status(400).json({ error: "Nome é obrigatório." });
     }
@@ -1568,15 +1572,21 @@ app.post("/api/clientes", (req, res) => {
 app.put("/api/clientes/:id", (req, res) => {
   try {
     const { id } = req.params;
-    const { nome, telefone, documento, endereco, observacoes, ativo, isWhatsapp } = req.body;
+    const { telefone, documento, endereco, observacoes, ativo, isWhatsapp } = req.body;
+    const nome = String(req.body?.nome || "").replace(/\s+/g, " ").trim();
     if (!nome) {
       return res.status(400).json({ error: "Nome é obrigatório." });
     }
+    const atual = queryOne<{ ativo: number; isWhatsapp: number }>("SELECT ativo, isWhatsapp FROM clientes WHERE id = ? AND deletedAt IS NULL", [id]);
+    if (!atual) return res.status(404).json({ error: "Cliente não encontrado." });
+    // Campo não enviado mantém o valor atual: editar o nome não pode inativar o cliente.
     execute(
       `UPDATE clientes 
        SET nome = ?, telefone = ?, documento = ?, endereco = ?, observacoes = ?, ativo = ?, isWhatsapp = ?, updatedAt = CURRENT_TIMESTAMP
        WHERE id = ? AND deletedAt IS NULL`,
-      [nome, telefone || null, documento || null, endereco || null, observacoes || null, ativo ? 1 : 0, isWhatsapp !== undefined ? (isWhatsapp ? 1 : 0) : 0, id]
+      [nome, telefone || null, documento || null, endereco || null, observacoes || null,
+        ativo === undefined || ativo === null ? atual.ativo : (Number(ativo) ? 1 : 0),
+        isWhatsapp === undefined || isWhatsapp === null ? atual.isWhatsapp : (Number(isWhatsapp) ? 1 : 0), id]
     );
     const updated = queryOne("SELECT * FROM clientes WHERE id = ?", [id]);
     res.json(updated);
@@ -4539,6 +4549,7 @@ app.post("/api/compras", (req, res) => {
     if (!Number.isFinite(valorPago) || valorPago < 0 || valorPago > total) return res.status(400).json({ error: "O valor pago deve estar entre zero e o total da compra." });
     if (formaPagamento === "vale" && valorPago >= total - 0.005) throw erroHttp("O Vale deve possuir saldo pendente. Para uma compra totalmente paga, selecione outra forma.", 400);
     if (valorPago < total - 0.005 && !dataFinanceiraValida(String(req.body.vencimento || ""))) throw erroHttp("Informe o vencimento do saldo pendente.", 400);
+    if (req.body.vencimento && !dataFinanceiraValida(String(req.body.vencimento))) throw erroHttp("Vencimento inválido.", 400);
     const compraId = "comp_" + crypto.randomUUID().replace(/-/g, "").substring(0, 16);
     runInTransaction(() => {
       const orcamentoId = req.body.orcamentoCompraId ? String(req.body.orcamentoCompraId) : null;
@@ -4567,11 +4578,12 @@ app.post("/api/compras", (req, res) => {
           `INSERT INTO fornecedor_produtos (fornecedorId, produtoId, custoFornecedor, ativo)
            VALUES (?, ?, ?, 1)
            ON CONFLICT(fornecedorId, produtoId) DO UPDATE SET
-             custoFornecedor = excluded.custoFornecedor,
              ativo = 1,
              updatedAt = CURRENT_TIMESTAMP`,
           [fornecedorId, item.produtoId, item.custo]
         );
+        // Compra lançada com data antiga não pode sobrescrever o custo da compra mais recente.
+        recalcularCustoFornecedorProduto(String(fornecedorId), item.produtoId);
         recalcularUltimoCustoProduto(item.produtoId);
       }
     });
@@ -4596,6 +4608,8 @@ app.put("/api/compras/:id", (req, res) => {
       const total = arredondarCompra(subtotal - desconto);
       if (!Number.isFinite(desconto) || desconto < 0 || total < 0) throw erroHttp("Desconto inválido.", 400);
       if (total + 0.005 < Number(compra.valorPago)) throw erroHttp("O total não pode ser menor que o valor já pago.", 400);
+      if (total - Number(compra.valorPago) > 0.005 && !dataFinanceiraValida(String(req.body.vencimento || ""))) throw erroHttp("Informe o vencimento do saldo pendente.", 400);
+      if (req.body.vencimento && !dataFinanceiraValida(String(req.body.vencimento))) throw erroHttp("Vencimento inválido.", 400);
 
       const antigos = queryAll<{ produtoId: string }>("SELECT DISTINCT produtoId FROM itens_compra WHERE compraId = ?", [id]);
       execute("DELETE FROM itens_compra WHERE compraId = ?", [id]);
@@ -4630,6 +4644,9 @@ app.post("/api/compras/:id/pagamentos", (req, res) => {
   try {
     const valor = arredondarCompra(Number(req.body.valor));
     if (!Number.isFinite(valor) || valor <= 0) return res.status(400).json({ error: "Informe um valor de pagamento válido." });
+    if (!dataFinanceiraValida(String(req.body.data || ""))) return res.status(400).json({ error: "Informe uma data de pagamento válida." });
+    const formaPagamentoCompra = String(req.body.formaPagamento || "nao_informado").trim().toLocaleLowerCase("pt-BR");
+    if (!new Set(["pix", "dinheiro", "boleto", "transferencia", "cartao", "nao_informado"]).has(formaPagamentoCompra)) return res.status(400).json({ error: "Forma de pagamento inválida." });
     const pagamentoId = "pagc_" + crypto.randomUUID().replace(/-/g, "").substring(0, 16);
     runInTransaction(() => {
       const compra = queryOne<any>("SELECT * FROM compras WHERE id = ? AND deletedAt IS NULL", [req.params.id]);
@@ -4638,7 +4655,7 @@ app.post("/api/compras/:id/pagamentos", (req, res) => {
       const novoPago = arredondarCompra(Number(compra.valorPago) + valor);
       const saldo = arredondarCompra(Number(compra.total) - novoPago);
       execute(`INSERT INTO pagamentos_compra (id, fornecedorId, compraId, data, valor, formaPagamento, observacao) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [pagamentoId, compra.fornecedorId, compra.id, req.body.data, valor, String(req.body.formaPagamento || "nao_informado"), req.body.observacao || null]);
+        [pagamentoId, compra.fornecedorId, compra.id, req.body.data, valor, formaPagamentoCompra, req.body.observacao || null]);
       execute("UPDATE compras SET valorPago = ?, saldoRestante = ?, status = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?", [novoPago, saldo, saldo <= 0.005 ? "paga" : "pendente", compra.id]);
     });
     const compra = listarCompras("AND c.id = ?", [req.params.id])[0];

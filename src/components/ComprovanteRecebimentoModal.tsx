@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Printer, X } from "lucide-react";
 import { api } from "../lib/api";
 import { FORMAS_PAGAMENTO } from "../lib/pagamentos";
-import { centavos, linhasDoPagamento } from "../lib/linhasComprovante";
+import { centavos, linhasDoPagamento, prazoMedioComprovante } from "../lib/linhasComprovante";
 import { formatCurrency, formatDate } from "../lib/utils";
 import { ComprovanteRecebimento, TituloRecebimento } from "../types";
 import logo from "../img/logo.png";
@@ -40,6 +40,8 @@ export function ComprovanteRecebimentoModal({ comprovante, onClose, embedded = f
       ? descreverParcelamentoCartao(p.valorRecebido, normalizarQuantidadeParcelas(p.parcelasCartao), p.valoresParcelasCartao)
       : undefined, { vendaId: comprovante.resumoOrdem ? undefined : comprovante.vales[0]?.vendaId, ordemId: comprovante.resumoOrdem?.id }));
   const totalPagoVale = linhasAcumuladas.reduce((total, linha) => total + centavos(linha.valor), 0) / 100;
+  const prazoMedio = prazoMedioComprovante((comprovante.vales || []).map(v => v.data), linhasAcumuladas);
+  const textoDias = (dias: number | null) => dias === null ? "—" : `${dias} ${Math.abs(dias) === 1 ? "dia" : "dias"}`;
   const titulos = comprovante.titulos || [];
   const vales = comprovante.vales || [];
   const ordens = comprovante.ordens || [];
@@ -103,14 +105,17 @@ export function ComprovanteRecebimentoModal({ comprovante, onClose, embedded = f
             <h3>{comprovante.resumoOrdem ? `ORDEM DE COBRANÇA Nº ${comprovante.resumoOrdem.numero} · VALES` : "VALE"}</h3>
             <table className="payment-receipt-vales payment-receipt-vales-summary"><thead><tr><th>VALE</th><th>Nº VALE</th><th>DATA EMISSÃO</th><th className="number">VALOR ORIGINAL</th></tr></thead>
               <tbody>{vales.map(v => <tr key={v.numeroSequencial}><td>VALE</td><td>#{v.numeroSequencial}</td><td>{v.data ? formatDate(v.data) : "—"}</td><td className="number">{formatCurrency(v.valorVale ?? v.saldoAntes)}</td></tr>)}</tbody>
-              <tfoot><tr><td colSpan={3}>TOTAL VALES</td><td className="number">{formatCurrency(totalVales)}</td></tr></tfoot>
+              <tfoot><tr><td colSpan={2}>TOTAL VALES</td><td className="payment-receipt-average"><span>MÉDIA</span> {prazoMedio.mediaVales ? formatDate(prazoMedio.mediaVales) : "—"}</td><td className="number">{formatCurrency(totalVales)}</td></tr></tfoot>
             </table>
           </section>
           <section className="payment-receipt-section">
             <h3>PAGAMENTOS</h3>
             <table className="payment-receipt-methods"><thead><tr><th>FORMA DE PAGAMENTO</th><th>Nº CHEQUE / BOLETO</th><th>DATA</th><th>SITUAÇÃO</th><th className="number">VALOR</th></tr></thead>
               <tbody>{linhasAcumuladas.map(linha => <tr key={linha.id}><td>{linha.forma}{linha.titular && ` · ${linha.titular}`}{linha.documentoTitular && ` · CPF/CNPJ: ${linha.documentoTitular}`}{linha.detalhe && <small>{linha.detalhe}</small>}</td><td>{linha.numero}</td><td>{formatDate(linha.data)}</td><td>{linha.situacao}</td><td className="number strong">{formatCurrency(linha.valor)}</td></tr>)}</tbody>
-              <tfoot><tr><td colSpan={4}>TOTAL PAGAMENTOS</td><td className="number">{formatCurrency(totalPagoVale)}</td></tr></tfoot>
+              <tfoot>
+                <tr><td colSpan={2}>TOTAL PAGAMENTOS</td><td className="payment-receipt-average"><span>MÉDIA</span> {prazoMedio.mediaPagamentos ? formatDate(prazoMedio.mediaPagamentos) : "—"}</td><td></td><td className="number">{formatCurrency(totalPagoVale)}</td></tr>
+                <tr className="payment-receipt-average-days"><td colSpan={2} title="Média das datas de pagamento menos a média das datas de emissão dos vales">MÉDIA DIAS</td><td>{textoDias(prazoMedio.dias)}</td><td colSpan={2}></td></tr>
+              </tfoot>
             </table>
             <dl className="payment-receipt-balance">
               <div><dt>TOTAL</dt><dd>{formatCurrency(totalVales)}</dd></div>

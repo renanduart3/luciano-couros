@@ -8,6 +8,7 @@ import { useKeyboardListNavigation } from "../hooks/useKeyboardListNavigation";
 import { useConfirmacao } from "./ConfirmacaoDialog";
 import { useEhGerente } from "../auth/AuthContext";
 import { ParcelamentoCartaoSelect } from "./ParcelamentoCartaoSelect";
+import { clienteCorrespondeBusca } from "../lib/buscaCliente";
 
 const PAGE_SIZE = 12;
 
@@ -139,10 +140,7 @@ export function PagamentosView({ onRefreshStats }: PagamentosViewProps) {
   };
 
   // Filter clients
-  const filteredClientes = clientes.filter(c => 
-    c.nome.toLowerCase().includes(clienteBusca.toLowerCase()) || 
-    (c.telefone && c.telefone.includes(clienteBusca))
-  );
+  const filteredClientes = clientes.filter(c => clienteCorrespondeBusca(c, clienteBusca));
   const clienteKeyboard = useKeyboardListNavigation<Cliente>({
     items: filteredClientes,
     isOpen: showClienteDropdown && Boolean(clienteBusca.trim()),

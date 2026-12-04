@@ -1,0 +1,86 @@
+// Clientes renomeados continuam ativos e na ordem alfabética; compras com data e custo coerentes.
+// Base temporária vazia. Execute após npm run build.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const net = require('node:net');
+const { spawn } = require('node:child_process');
+
+async function main() {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'luciano-clientes-compras-'));
+  const probe = net.createServer();
+  await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
+  const port = probe.address().port;
+  await new Promise(resolve => probe.close(resolve));
+  const child = spawn(process.execPath, [path.resolve('dist/server.cjs')], {
+    cwd: temp, env: { ...process.env, DATA_DIR: temp, PORT: String(port) }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let logs = '';
+  child.stdout.on('data', data => { logs += data; });
+  child.stderr.on('data', data => { logs += data; });
+  let cookie = '';
+  const base = `http://127.0.0.1:${port}/api`;
+  async function request(method, url, body, expected) {
+    const response = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: body === undefined ? undefined : JSON.stringify(body) });
+    if (response.headers.get('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
+    const data = await response.json();
+    if (expected) assert.equal(response.status, expected, `${method} ${url}: ${JSON.stringify(data)}`);
+    else assert.ok(response.ok, `${method} ${url}: ${response.status} ${JSON.stringify(data)}`);
+    return data;
+  }
+  try {
+    let ready = false;
+    for (let i = 0; i < 100 && !ready; i++) {
+      try { await request('GET', '/health'); ready = true; } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+    }
+    assert.ok(ready, logs);
+    const pin = 'TesteClientes123';
+    await request('POST', '/auth/configurar-gerente', { nome: 'Gerente teste', senha: pin });
+    await request('POST', '/auth/login', { login: 'gerente', senha: pin });
+
+    // Clientes
+    for (const nome of ['ADRIANO', 'CREYTON', 'Camila', 'zeca']) await request('POST', '/clientes', { nome });
+    const bruno = await request('POST', '/clientes', { nome: '  bruno   cap  ', isWhatsapp: 1 });
+    assert.equal(bruno.nome, 'bruno cap');
+    // Edição que não envia "ativo" nem "isWhatsapp" (outra tela, versão antiga) não pode inativar o cliente.
+    const renomeado = await request('PUT', `/clientes/${bruno.id}`, { nome: 'BRUNO CAPOTARIA' });
+    assert.equal(renomeado.ativo, 1);
+    assert.equal(renomeado.isWhatsapp, 1);
+    const inativo = await request('PUT', `/clientes/${bruno.id}`, { nome: 'BRUNO CAPOTARIA', ativo: 0 });
+    assert.equal(inativo.ativo, 0);
+    await request('PUT', `/clientes/${bruno.id}`, { nome: 'BRUNO CAPOTARIA', ativo: 1 });
+    await request('PUT', '/clientes/cli_inexistente', { nome: 'X' }, 404);
+    const nomes = (await request('GET', '/clientes')).map(c => c.nome);
+    assert.deepEqual(nomes, ['ADRIANO', 'BRUNO CAPOTARIA', 'Camila', 'CREYTON', 'zeca']);
+
+    // Compras
+    const fornecedor = await request('POST', '/fornecedores', { nome: 'Curtume', referencia: 'CUR' });
+    const produto = await request('POST', '/produtos', { nome: 'Couro', unidade: 'metro', precoVendaPadrao: 50, custoPadrao: 10 });
+    const item = custo => [{ produtoId: produto.id, quantidade: 2, unidade: 'metro', custoUnitario: custo }];
+    const recente = await request('POST', '/compras', { fornecedorId: fornecedor.id, data: '2026-11-20', valorPago: 60, formaPagamento: 'pix', items: item(30) });
+    assert.equal(recente.status, 'paga');
+    // Compra lançada depois, mas com data anterior, não troca o custo pelo antigo.
+    await request('POST', '/compras', { fornecedorId: fornecedor.id, data: '2026-10-01', valorPago: 40, formaPagamento: 'pix', items: item(20) });
+    const catalogo = await request('GET', `/fornecedores/${fornecedor.id}/produtos?incluirInativos=1`);
+    const vinculo = (Array.isArray(catalogo) ? catalogo : catalogo.items || []).find(p => p.produtoId === produto.id);
+    assert.equal(Number(vinculo.custoFornecedor), 30);
+    const produtos = await request('GET', '/produtos');
+    assert.equal(Number(produtos.find(p => p.id === produto.id).custoPadrao), 30);
+
+    await request('POST', '/compras', { fornecedorId: fornecedor.id, data: '2026-11-21', valorPago: 0, formaPagamento: 'vale', vencimento: '0026-12-20', items: item(30) }, 400);
+    const vale = await request('POST', '/compras', { fornecedorId: fornecedor.id, data: '2026-11-21', valorPago: 0, formaPagamento: 'vale', vencimento: '2026-12-21', items: item(30) });
+    await request('POST', `/compras/${vale.id}/pagamentos`, { valor: 10, formaPagamento: 'pix' }, 400);
+    await request('POST', `/compras/${vale.id}/pagamentos`, { data: '2026-02-30', valor: 10, formaPagamento: 'pix' }, 400);
+    await request('POST', `/compras/${vale.id}/pagamentos`, { data: '2026-12-01', valor: 10, formaPagamento: 'cheque_voador' }, 400);
+    const pago = await request('POST', `/compras/${vale.id}/pagamentos`, { data: '2026-12-01', valor: 10, formaPagamento: 'PIX' }, 201);
+    assert.equal(pago.pagamento.formaPagamento, 'pix');
+    assert.equal(Number(pago.compra.saldoRestante), 50);
+    // Edição com saldo pendente exige vencimento.
+    await request('PUT', `/compras/${vale.id}`, { updatedAt: pago.compra.updatedAt, data: '2026-11-21', items: item(30) }, 400);
+    await request('PUT', `/compras/${vale.id}`, { updatedAt: pago.compra.updatedAt, data: '2026-11-21', vencimento: '2026-12-28', items: item(30) });
+    console.log('OK: cliente renomeado continua ativo e em ordem alfabética; compras com custo pela data, vencimento e pagamento validados.');
+  } catch (error) { console.error(logs.slice(-3000)); throw error; }
+  finally { child.kill(); }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -117,16 +117,33 @@ function EditarValesOrdem({ ordem, onCancel, onSaved }: { ordem: OrdemCobranca; 
 
 function ResumoCompartilhavelOrdem({ ordem, onEditarVales, onOpenVale }: { ordem: OrdemCobranca; onEditarVales: () => void; onOpenVale: (id: string) => void }) {
   return <section aria-label="Vales da ordem" className="overflow-hidden rounded-xl border border-slate-300 bg-white">
-    <div className="flex items-center justify-between bg-slate-50 px-3 py-2"><h3 className="text-xs font-bold">Vales vinculados</h3>{!ordem.finalizadoAt && ordem.status === "aberta" && <button type="button" onClick={onEditarVales} className="rounded border px-2 py-1 text-xs font-bold text-blue-800">Alterar vales</button>}</div>
+    <div className="flex items-center justify-between bg-slate-50 px-3 py-2"><h3 className="text-xs font-bold">Vales vinculados ({ordem.vales.length})</h3>{!ordem.finalizadoAt && ordem.status === "aberta" && <button type="button" onClick={onEditarVales} className="rounded border px-2 py-1 text-xs font-bold text-blue-800">Alterar vales</button>}</div>
+    <p data-testid="aviso-vinculo-ordem" className="flex items-start gap-2 border-y border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-950"><FileClock size={15} className="mt-0.5 shrink-0"/><span>{ordem.status === "aberta" && !ordem.finalizadoAt ? <>Estes vales estão presos a esta ordem: pagamentos, comprovante de pagamento e alterações são feitos <u>aqui na ordem</u>, não no vale.</> : <>Estes vales foram cobrados por esta ordem. O comprovante de pagamento fica na aba <u>Recebimentos</u> desta ordem.</>}</span></p>
     <TabelaValesOrdem ordem={ordem} onOpenVale={onOpenVale}/>
   </section>;
 }
 
-type DetalhesOrdemProps = { key?: string; recebimentoDestaque?: string; ordem: OrdemCobranca; onClose: () => void; onChanged: (ordem: OrdemCobranca) => void };
+/** Recibo acumulado da ordem: todos os vales e todos os pagamentos ativos. */
+export function comprovanteDaOrdem(ordem: OrdemCobranca): ComprovanteRecebimento {
+  const pagamentosRecibo = [...(ordem.pagamentos || [])].filter(p => p.status === "ativo")
+    .sort((a,b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  return {
+    id: `ordem_${ordem.numeroSequencial}`, data: ordem.dataEmissao, clienteNome: ordem.clienteNome,
+    clienteDocumento: ordem.clienteDocumento, formaPagamento: "", valorRecebido: 0, valorAplicado: 0,
+    valorDevidoAntes: ordem.totalOriginal, titulos: [], observacao: ordem.observacao,
+    resumoOrdem: { id: ordem.id, numero: ordem.numeroSequencial,
+      saldo: ordem.saldoDevedorAtual ?? ordem.saldo, valeDevedor: ordem.numeroValeDevedor },
+    vales: ordem.vales.map(v => ({ numeroSequencial: v.numeroSequencial, data: v.data, valorVale: v.valorOriginalVale ?? v.valorVinculado,
+      valorAplicado: v.valorPago, saldoAntes: v.valorVinculado, saldoDepois: v.saldo, saldoAtual: v.saldo })),
+    pagamentosVale: pagamentosRecibo.map(p => ({ ...p, valorNoVale: p.valorAplicadoOrdem ?? p.valorAplicado })),
+  };
+}
+
+type DetalhesOrdemProps = { key?: string; recebimentoDestaque?: string; abaInicial?: "parcelas" | "recebimentos"; ordem: OrdemCobranca; onClose: () => void; onChanged: (ordem: OrdemCobranca) => void };
 export function OrdemCobrancaDetalhesModal(props: DetalhesOrdemProps) {
   return <ConteudoOrdemDetalhes key={props.ordem.id} {...props}/>;
 }
-function ConteudoOrdemDetalhes({ ordem, onClose, onChanged, recebimentoDestaque }: DetalhesOrdemProps) {
+function ConteudoOrdemDetalhes({ ordem, onClose, onChanged, recebimentoDestaque, abaInicial }: DetalhesOrdemProps) {
   const gerente = useEhGerente();
   const pagamentosRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -142,7 +159,7 @@ function ConteudoOrdemDetalhes({ ordem, onClose, onChanged, recebimentoDestaque 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
-  const [abaDetalhe, setAbaDetalhe] = useState<"parcelas" | "historico" | "anotacoes" | "demonstrativo" | "recebimentos" | "comprovante">("parcelas");
+  const [abaDetalhe, setAbaDetalhe] = useState<"parcelas" | "historico" | "anotacoes" | "demonstrativo" | "recebimentos" | "comprovante">(abaInicial || "parcelas");
   const [encerramento, setEncerramento] = useState(false);
   const [planoCancelamento, setPlanoCancelamento] = useState<Awaited<ReturnType<typeof api.previaCancelamentoOrdem>> | null>(null);
   const [finalizacao, setFinalizacao] = useState(false);
@@ -219,18 +236,7 @@ function ConteudoOrdemDetalhes({ ordem, onClose, onChanged, recebimentoDestaque 
   };
 
   const abrirComprovanteSalvo = (_recebimentoId: string) => { setAbaDetalhe("recebimentos"); };
-  const pagamentosRecibo = [...(ordem.pagamentos || [])].filter(p => p.status === "ativo")
-    .sort((a,b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-  const comprovanteOrdem: ComprovanteRecebimento = {
-    id: `ordem_${ordem.numeroSequencial}`, data: ordem.dataEmissao, clienteNome: ordem.clienteNome,
-    clienteDocumento: ordem.clienteDocumento, formaPagamento: "", valorRecebido: 0, valorAplicado: 0,
-    valorDevidoAntes: ordem.totalOriginal, titulos: [], observacao: ordem.observacao,
-    resumoOrdem: { id: ordem.id, numero: ordem.numeroSequencial,
-      saldo: ordem.saldoDevedorAtual ?? ordem.saldo, valeDevedor: ordem.numeroValeDevedor },
-    vales: ordem.vales.map(v => ({ numeroSequencial: v.numeroSequencial, data: v.data, valorVale: v.valorOriginalVale ?? v.valorVinculado,
-      valorAplicado: v.valorPago, saldoAntes: v.valorVinculado, saldoDepois: v.saldo, saldoAtual: v.saldo })),
-    pagamentosVale: pagamentosRecibo.map(p => ({ ...p, valorNoVale: p.valorAplicadoOrdem ?? p.valorAplicado })),
-  };
+  const comprovanteOrdem = comprovanteDaOrdem(ordem);
 
   const linkWhatsApp = whatsappUrl(ordem.clienteTelefone);
 

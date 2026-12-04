@@ -11,6 +11,7 @@ import { ehVendaComercial, resumoVendaComercial, listarValesPendentesCliente, ve
 import { paginate, Pagination } from "./Pagination";
 import { PrecoAutorizadoInput } from "./PrecoAutorizadoInput";
 import { PinAdministrativoInput } from "./PinAdministrativoInput";
+import { clienteCorrespondeBusca, compararNomes } from "../lib/buscaCliente";
 import { useConfirmacao } from "./ConfirmacaoDialog";
 import { useEhGerente } from "../auth/AuthContext";
 import { SaldoClienteModal } from "./SaldoClienteModal";
@@ -132,6 +133,8 @@ export function ClientesView({ onRefreshStats, onOpenVale }: ClientesViewProps) 
 
       if (editingCli) {
         await api.updateCliente(editingCli.id, cliData);
+        // Depois de renomear, a lista já mostra o cliente com o nome novo.
+        if (cliData.nome !== editingCli.nome) setBusca(cliData.nome);
       } else {
         await api.createCliente(cliData);
       }
@@ -210,11 +213,7 @@ export function ClientesView({ onRefreshStats, onOpenVale }: ClientesViewProps) 
     }
   };
 
-  const filteredClientes = clientes.filter(c => 
-    c.nome.toLowerCase().includes(busca.toLowerCase()) ||
-    (c.telefone && c.telefone.includes(busca)) ||
-    (c.documento && c.documento.includes(busca))
-  );
+  const filteredClientes = clientes.filter(c => clienteCorrespondeBusca(c, busca)).sort((a, b) => compararNomes(a.nome, b.nome));
   const clientesPagina = paginate<Cliente>(filteredClientes, page, PAGE_SIZE);
   const documentosCliente = (activeHistory?.vendas || []) as Venda[];
   const vendasHistorico = documentosCliente.filter(ehVendaComercial);

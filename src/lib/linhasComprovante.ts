@@ -64,3 +64,33 @@ export function linhasDoPagamento(pagamento: PagamentoAcumulado, descricaoCartao
     data: pagamento.data, situacao: "APLICADO", valor: bonus / 100 });
   return linhas;
 }
+
+const DIA_MS = 86_400_000;
+const diaDoCalendario = (data?: string | null) => {
+  const partes = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(data || ""));
+  if (!partes) return null;
+  const dia = Date.UTC(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3])) / DIA_MS;
+  return Number.isFinite(dia) && Number(partes[1]) >= 1900 ? dia : null;
+};
+
+/** Média simples das datas (como a Média das planilhas). Devolve AAAA-MM-DD ou null. */
+export function mediaDatas(datas: Array<string | null | undefined>): string | null {
+  const dias = datas.map(diaDoCalendario).filter((dia): dia is number => dia !== null);
+  if (!dias.length) return null;
+  const media = Math.round(dias.reduce((soma, dia) => soma + dia, 0) / dias.length);
+  return new Date(media * DIA_MS).toISOString().slice(0, 10);
+}
+
+/** Dias corridos de `inicio` até `fim` (negativo quando `fim` vem antes). */
+export function diasEntre(inicio: string | null, fim: string | null): number | null {
+  const a = diaDoCalendario(inicio), b = diaDoCalendario(fim);
+  return a === null || b === null ? null : b - a;
+}
+
+/** Média da emissão dos vales, média das datas de pagamento e o prazo médio entre elas. */
+export function prazoMedioComprovante(datasVales: Array<string | null | undefined>, linhas: Array<Pick<LinhaAcumulada, "data" | "valor" | "situacao">>) {
+  const mediaVales = mediaDatas(datasVales);
+  // Título recusado não conta como pagamento.
+  const mediaPagamentos = mediaDatas(linhas.filter(linha => linha.situacao !== "RECUSADO" && centavos(linha.valor) > 0).map(linha => linha.data));
+  return { mediaVales, mediaPagamentos, dias: diasEntre(mediaVales, mediaPagamentos) };
+}

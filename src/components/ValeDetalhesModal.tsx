@@ -1,4 +1,4 @@
-import { OrdemCobrancaDetalhesModal } from "./OrdensCobrancaView";
+import { comprovanteDaOrdem, OrdemCobrancaDetalhesModal } from "./OrdensCobrancaView";
 import { AnotacoesDocumento } from "./AnotacoesDocumento";
 import { HistoricoOrigemVale } from "./HistoricoOrigemVale";
 import React, { useEffect, useRef, useState } from "react";
@@ -60,7 +60,31 @@ function ConteudoValeDetalhes({ vale, onClose, onUpdated, ordemCobranca, onOpenO
   const requisicaoComprovante = useRef(0);
   useEffect(() => () => { requisicaoComprovante.current++; }, []);
   const [ordemHistorico, setOrdemHistorico] = useState<OrdemCobranca | null>(null);
-  const abrirOrdemHistorico = async (id: string) => { try { const lista = await api.getOrdensCobranca(vale.clienteId); const destino = lista.find(o => o.id === id); if (!destino) throw new Error("Ordem não encontrada."); setOrdemHistorico(destino); } catch (e: any) { setErro(e.message); } };
+  const [abaOrdemHistorico, setAbaOrdemHistorico] = useState<"parcelas" | "recebimentos">("parcelas");
+  const abrirOrdemHistorico = async (id: string, aba: "parcelas" | "recebimentos" = "parcelas") => { try { const lista = await api.getOrdensCobranca(vale.clienteId); const destino = lista.find(o => o.id === id); if (!destino) throw new Error("Ordem não encontrada."); setAbaOrdemHistorico(aba); setOrdemHistorico(destino); } catch (e: any) { setErro(e.message); } };
+  // Ordem que cobra este vale. Quem abre o vale nem sempre informa (ex.: ordem já finalizada),
+  // então buscamos nas ordens do cliente: aberta primeiro, depois a mais recente não cancelada.
+  const ordemInformada = ordemCobranca?.vales.some(vinculo => vinculo.vendaId === vale.id) ? ordemCobranca : null;
+  const [ordemEncontrada, setOrdemEncontrada] = useState<OrdemCobranca | null>(null);
+  useEffect(() => {
+    if (ordemInformada || !vale.clienteId) return;
+    let ativo = true;
+    api.getOrdensCobranca(vale.clienteId).then(lista => {
+      if (!ativo) return;
+      const candidatas = lista.filter(o => o.status !== "cancelada" && o.vales.some(v => v.vendaId === vale.id))
+        .sort((a, b) => Number(b.status === "aberta") - Number(a.status === "aberta") || b.numeroSequencial - a.numeroSequencial);
+      setOrdemEncontrada(candidatas[0] || null);
+    }).catch(() => undefined);
+    return () => { ativo = false; };
+  }, [ordemInformada, vale.clienteId, vale.id, vale.updatedAt]);
+  const ordemVinculada = ordemInformada || ordemEncontrada;
+  const [reciboSoDoVale, setReciboSoDoVale] = useState(false);
+  const abrirOrdemVinculada = (aba: "parcelas" | "recebimentos") => {
+    if (!ordemVinculada) return;
+    if (onOpenOrdem && ordemInformada) return onOpenOrdem();
+    setAbaOrdemHistorico(aba);
+    setOrdemHistorico(ordemVinculada);
+  };
   const [anotacao, setAnotacao] = useState(vale.observacoes || "");
   useEffect(() => { setAnotacao(vale.observacoes || ""); }, [vale.id, vale.observacoes]);
   const [recebimentoAberto, setRecebimentoAberto] = useState<string | null>(null);
@@ -162,7 +186,7 @@ function ConteudoValeDetalhes({ vale, onClose, onUpdated, ordemCobranca, onOpenO
     catch (error: any) { if (requisicao === requisicaoComprovante.current) setErro(error.message || "Não foi possível abrir o comprovante."); }
   };
 
-  if (ordemHistorico) return <OrdemCobrancaDetalhesModal ordem={ordemHistorico} onClose={() => setOrdemHistorico(null)} onChanged={o => { setOrdemHistorico(o); void atualizarPagamentos(); }}/>;
+  if (ordemHistorico) return <OrdemCobrancaDetalhesModal abaInicial={abaOrdemHistorico} ordem={ordemHistorico} onClose={() => setOrdemHistorico(null)} onChanged={o => { setOrdemHistorico(o); void atualizarPagamentos(); }}/>;
   if (recebimentoAberto) return <RecebimentoDetalhesModal somenteLeitura={bloqueado || !onUpdated} recebimentoId={recebimentoAberto} onClose={() => setRecebimentoAberto(null)} onSaved={atualizarPagamentos} onComprovante={id => { setRecebimentoAberto(null); void abrirComprovanteRecebimento(id); }} />;
 
   return (
@@ -182,7 +206,7 @@ function ConteudoValeDetalhes({ vale, onClose, onUpdated, ordemCobranca, onOpenO
             <nav aria-label="Navegação do vale" className="vale-tabs">
               <button type="button" aria-pressed={aba === "itens"} onClick={() => setAba("itens")}><List size={16}/> Detalhes</button>
               <button type="button" aria-pressed={aba === "comprovante"} onClick={() => setAba("comprovante")}><FileText size={16}/> Vale</button>
-              <button type="button" aria-pressed={aba === "recebimentos"} onClick={() => { setAba("recebimentos"); const pagamento = vale.recebimentos?.[0]; if (pagamento) void abrirComprovanteRecebimento(pagamento.id); }}><FileText size={16}/> Recebimentos</button>
+              <button type="button" aria-pressed={aba === "recebimentos"} onClick={() => { setAba("recebimentos"); setReciboSoDoVale(false); const pagamento = vale.recebimentos?.[0]; if (pagamento) void abrirComprovanteRecebimento(pagamento.id); }}><FileText size={16}/> Recebimentos</button>
               <button type="button" aria-pressed={aba === "devolucoes"} onClick={() => setAba("devolucoes")}><RotateCcw size={16}/> Histórico</button>
               <button type="button" aria-pressed={aba === "anotacoes"} onClick={() => setAba("anotacoes")}><FileText size={16}/> Anotações</button>
               {!!vale.comprovantesFinalizacao?.length && <button type="button" aria-pressed={aba === "finalizacao"} onClick={() => setAba("finalizacao")}><FileText size={16}/> Vale finalizado</button>}
@@ -195,6 +219,10 @@ function ConteudoValeDetalhes({ vale, onClose, onUpdated, ordemCobranca, onOpenO
           </div>
           <button type="button" title="Fechar" aria-label="Fechar detalhes do vale" onClick={onClose} className="vale-icon-button vale-header-close"><X size={20}/></button>
         </header>
+        {ordemVinculada && <div data-testid="vinculo-ordem-vale" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b-2 border-blue-300 bg-blue-50 px-3 py-2 text-blue-950 sm:px-5 print:hidden">
+          <span className="flex min-w-0 items-center gap-2 text-xs font-bold"><FileClock size={18} className="shrink-0 text-blue-700"/><span><b className="font-black uppercase">Vale vinculado à ordem de cobrança #{ordemVinculada.numeroSequencial}.</b> {ordemVinculada.status === "aberta" && !ordemVinculada.finalizadoAt ? "Pagamentos, comprovante e alterações deste vale são feitos pela ordem." : "O comprovante de pagamento está na ordem."}</span></span>
+          <span className="flex gap-2"><button type="button" onClick={() => { setReciboSoDoVale(false); setAba("recebimentos"); }} className="rounded-lg border border-blue-400 bg-white px-3 py-1.5 text-xs font-black uppercase text-blue-800 hover:bg-blue-100">Ver comprovante</button><button type="button" onClick={() => abrirOrdemVinculada("parcelas")} className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-black uppercase text-white hover:bg-blue-800">Abrir ordem #{ordemVinculada.numeroSequencial} <Eye size={14}/></button></span>
+        </div>}
         {reabrirFinalizacao && <ReabrirFinalizacaoModal cancelado={vale.status === "cancelada"} tipo="vale" id={vale.id} onClose={() => setReabrirFinalizacao(false)} onSaved={atualizarPagamentos}/>}
 
         {aba === "itens" ? (
@@ -227,8 +255,6 @@ function ConteudoValeDetalhes({ vale, onClose, onUpdated, ordemCobranca, onOpenO
             </div>}
 
             <p className="text-xs text-slate-600">Vencimento: {vale.vencimento ? formatDate(vale.vencimento) : "Sem vencimento"} · {itens.length} itens{totalDevolvido > 0 && ` · Devolvido: ${formatCurrency(totalDevolvido)}`}</p>
-            {ordemAtiva && <p className="text-xs font-bold text-blue-900">Pagamentos gerenciados pela ordem.</p>}
-            {ordemAtiva && ordemCobranca && <button type="button" onClick={() => onOpenOrdem ? onOpenOrdem() : void abrirOrdemHistorico(ordemCobranca.id)} className="group flex w-full items-center justify-between gap-3 rounded-xl border border-blue-300 bg-blue-50 p-3 text-left text-blue-950 transition-colors hover:border-blue-500 hover:bg-blue-100"><span className="flex items-center gap-2 text-xs font-black uppercase"><FileClock size={17}/> Vinculado à ordem de cobrança #{ordemCobranca.numeroSequencial}</span><span className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-xs font-black uppercase text-white shadow-sm group-hover:bg-blue-800">Abrir ordem <Eye size={15}/></span></button>}
 
             <div className="grid items-start gap-4 lg:grid-cols-[210px_minmax(0,1fr)]">
               <ResumoFinanceiroFixo negociado={Math.max(0, Math.round((vale.totalLiquido - (financeiro.transferido || 0)) * 100) / 100)} financeiro={financeiro} rotuloTotal="Devedor" bonusGerado={Number(vale.bonusGeradoVenda || 0)} vertical/>
@@ -254,7 +280,10 @@ function ConteudoValeDetalhes({ vale, onClose, onUpdated, ordemCobranca, onOpenO
         ) : aba === "finalizacao" ? (
           <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5"><ComprovantesFinalizacao key={vale.id} tipo="vale" comprovantes={vale.comprovantesFinalizacao || []}/></div>
         ) : aba === "recebimentos" ? (
-          comprovante ? <ComprovanteRecebimentoModal embedded comprovante={comprovante} onClose={() => setAba("itens")} /> : <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 print:hidden"><p className="text-sm text-slate-500">{vale.recebimentos?.length ? "Carregando recebimentos…" : "Nenhum recebimento registrado para este vale."}</p></div>
+          ordemVinculada && !reciboSoDoVale ? <div className="flex min-h-0 flex-1 flex-col">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 text-xs font-bold text-slate-700 sm:px-5 print:hidden"><span>Comprovante de pagamento da <b>ordem #{ordemVinculada.numeroSequencial}</b>, que inclui este vale.</span>{!!vale.recebimentos?.length && <button type="button" onClick={() => { setReciboSoDoVale(true); const pagamento = vale.recebimentos?.[0]; if (pagamento) void abrirComprovanteRecebimento(pagamento.id); }} className="rounded-lg border border-slate-300 px-3 py-1.5 font-black uppercase text-slate-700">Ver só este vale</button>}</div>
+            <ComprovanteRecebimentoModal embedded comprovante={comprovanteDaOrdem(ordemVinculada)} onClose={() => setAba("itens")} />
+          </div> : comprovante ? <ComprovanteRecebimentoModal embedded comprovante={comprovante} onClose={() => setAba("itens")} /> : <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 print:hidden"><p className="text-sm text-slate-500">{vale.recebimentos?.length ? "Carregando recebimentos…" : "Nenhum recebimento registrado para este vale."}</p></div>
         ) : aba === "anotacoes" ? (
           <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 print:hidden"><AnotacoesDocumento valor={anotacao} onSave={async (texto, anterior) => { const atualizado = await api.saveAnotacaoVale(vale.id, texto, anterior); setAnotacao(atualizado.observacoes || ""); onUpdated?.(atualizado); }}/></div>
         ) : aba === "devolucoes" ? (

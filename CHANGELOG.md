@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## 1.49.1 — 04/12/2026
+
+- Editar um fornecedor ou um material por uma tela que não envia o campo "ativo" não o inativa mais; o valor atual é mantido. No fornecedor, o mesmo vale para o WhatsApp.
+- Editar fornecedor ou material que não existe mais responde "não encontrado", em vez de fingir que salvou.
+
 ## 1.49.0 — 04/12/2026
 
 - Recibo de pagamento (vale e ordem): na linha **Total vales** aparece a média das datas de emissão; na linha **Total pagamentos**, a média das datas dos pagamentos. Logo abaixo, a nova linha **Média dias** mostra quantos dias separam as duas médias. Títulos recusados não entram na média. O mesmo recibo aparece nos detalhes do vale e da ordem.

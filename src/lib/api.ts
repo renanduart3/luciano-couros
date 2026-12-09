@@ -137,11 +137,11 @@ export const api = {
   // SEGURANÇA LOCAL
   getSegurancaStatus: () =>
     fetch(`${API_BASE}/seguranca/status`).then(r => handleResponse<SegurancaStatus>(r)),
-  verificarPinAdministrador: (pin: string, finalidade?: string) =>
+  verificarPinAdministrador: (pin: string, finalidade?: string, origem?: string) =>
     fetch(`${API_BASE}/seguranca/verificar-pin`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pin, finalidade })
+      body: JSON.stringify({ pin, finalidade, origem })
     }).then(r => handleResponse<{ valido: boolean; usuario: { id: string; nome: string } }>(r)),
   configurarPinAdministrador: (dados: { nome: string; pinAtual?: string; novoPin: string }) =>
     fetch(`${API_BASE}/seguranca/admin-pin`, {
@@ -607,6 +607,7 @@ export const api = {
   saveOrcamentoCompra: (dados: {
     id?: string;
     fornecedorId: string;
+    titulo?: string;
     data: string;
     validade?: string;
     desconto: number;
@@ -619,6 +620,10 @@ export const api = {
   }).then(r => handleResponse<OrcamentoCompra>(r)),
   cancelarOrcamentoCompra: (id: string) =>
     fetch(`${API_BASE}/orcamentos-compra/${id}/cancelar`, { method: "POST" }).then(r => handleResponse<{ success: boolean }>(r)),
+  reabrirOrcamentoCompra: (id: string) =>
+    fetch(`${API_BASE}/orcamentos-compra/${id}/reabrir`, { method: "POST" }).then(r => handleResponse<OrcamentoCompra>(r)),
+  excluirOrcamentoCompra: (id: string) =>
+    fetch(`${API_BASE}/orcamentos-compra/${id}`, { method: "DELETE" }).then(r => handleResponse<{ success: boolean }>(r)),
   createCompra: (compraData: {
     fornecedorId: string;
     orcamentoCompraId?: string;

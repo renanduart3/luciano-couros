@@ -12,6 +12,7 @@ import {
   TrendingUp, DollarSign, Award, AlertCircle, CheckCircle2, Zap, MessageSquare, KeyRound, ShieldCheck,
   Lock, Unlock, TableProperties, History, ListChecks, CalendarRange, ShoppingCart
 } from "lucide-react";
+import { InfoTip } from "./InfoTip";
 import { Cliente, Orcamento, Produto, ProdutoHabitual, SegurancaStatus, Venda } from "../types";
 import { api } from "../lib/api";
 import { formatCurrency, formatDate, formatDecimal, parseBrazilianNumber } from "../lib/utils";
@@ -179,6 +180,17 @@ export function VendaRapidaView({ onSaleSaved, onNavigateToView, orcamentoInicia
   const [instrumentoVencimento, setInstrumentoVencimento] = useState("");
   const [instrumentoCpfTitular, setInstrumentoCpfTitular] = useState("");
   const [instrumentoCpfTerceiro, setInstrumentoCpfTerceiro] = useState("");
+  // Cheque do emitente: puxa nome e CPF/CNPJ do cliente selecionado (sem apagar o que foi digitado à mão).
+  const emitenteAutomatico = useRef({ nome: "", documento: "" });
+  useEffect(() => {
+    if (vendaEmEdicao || formaPagamento !== "cheque_emitente" || !clienteSelecionado) return;
+    const anterior = emitenteAutomatico.current;
+    const nome = clienteSelecionado.nome || "";
+    const documento = clienteSelecionado.documento || "";
+    setInstrumentoEmitente(atual => !atual.trim() || atual === anterior.nome ? nome : atual);
+    setInstrumentoCpfTitular(atual => !atual.trim() || atual === anterior.documento ? documento : atual);
+    emitenteAutomatico.current = { nome, documento };
+  }, [formaPagamento, clienteSelecionado?.id, clienteSelecionado?.nome, clienteSelecionado?.documento, vendaEmEdicao]);
   const [pinEdicao, setPinEdicao] = useState("");
   const [dataVendaEdicao, setDataVendaEdicao] = useState("");
 
@@ -1341,7 +1353,7 @@ export function VendaRapidaView({ onSaleSaved, onNavigateToView, orcamentoInicia
                 </span>
                 <div>
                   <h3 id="venda-finalizada-titulo" className="text-base font-extrabold text-slate-900">Venda finalizada</h3>
-                  <p className="text-xs text-slate-500">A prévia abaixo já contém as duas vias na mesma folha A4.</p>
+                  
                 </div>
               </div>
               <div className="flex w-full shrink-0 flex-wrap justify-end gap-2 sm:w-auto">
@@ -1677,7 +1689,7 @@ export function VendaRapidaView({ onSaleSaved, onNavigateToView, orcamentoInicia
                   <div><label className="mb-1 block text-[10px] font-extrabold uppercase text-sky-800">Data *</label><input type="date" value={instrumentoVencimento} onChange={(event) => setInstrumentoVencimento(event.target.value)} className="w-full rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-sky-500" /></div>
                   <div><label className="mb-1 block text-[10px] font-extrabold uppercase text-sky-800">Nº cheque *</label><input type="text" value={instrumentoNumero} onChange={(event) => setInstrumentoNumero(event.target.value)} placeholder="NÚMERO" className="w-full rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-sky-500" /></div>
                   {formaPagamento === "cheque_terceiro" && <ClienteDocumentoLookupInput label="CPF/CNPJ terceiro *" required value={instrumentoCpfTerceiro} onChange={setInstrumentoCpfTerceiro} onClienteEncontrado={setInstrumentoEmitente} placeholder="CPF/CNPJ DO TERCEIRO" labelClassName="block text-[10px] font-extrabold uppercase text-sky-800" inputClassName="mt-1 w-full rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-sky-500" />}
-                  <p className="text-[10px] font-semibold text-sky-800 sm:col-span-2 xl:col-span-6">Vencimento para controle.</p>
+                  
                 </div>
               )}
 
@@ -1777,7 +1789,6 @@ export function VendaRapidaView({ onSaleSaved, onNavigateToView, orcamentoInicia
         </div>
 
         {/* Added Items Grid Table - Clean, full horizontal width, high typography contrast */}
-        <p className="text-xs font-semibold text-slate-600">Quantidade aceita frações. Para materiais vendidos por metro: 0,50 = meio metro; 0,20 = 20 cm; 0,05 = 5 cm.</p>
         <div className="max-h-[72vh] min-h-[260px] overflow-auto rounded-xl border border-slate-200 shadow-sm">
           <table className={`${compact ? "min-w-[700px] xl:min-w-0 xl:table-fixed" : "min-w-[820px]"} w-full text-xs text-left`}>
             <colgroup>
@@ -1788,7 +1799,7 @@ export function VendaRapidaView({ onSaleSaved, onNavigateToView, orcamentoInicia
               <tr className="bg-slate-100 text-slate-600 font-black text-[10px] uppercase border-b border-slate-200">
                 <th className="px-2 py-1.5 w-16">CÓD.</th>
                 <th className="px-2 py-1.5">MATERIAL</th>
-                <th className="px-2 py-1.5 text-center w-32">QTD.</th>
+                <th className="px-2 py-1.5 text-center w-32"><span className="inline-flex items-center gap-1">QTD.<InfoTip texto="Aceita frações. Em metros: 0,50 = meio metro; 0,20 = 20 cm."/></span></th>
                 <th className="px-2 py-1.5 text-center w-24">UN.</th>
                 <th className="px-2 py-1.5 text-right w-32">PREÇO</th>
                 <th className="px-2 py-1.5 text-right w-28">TOTAL</th>

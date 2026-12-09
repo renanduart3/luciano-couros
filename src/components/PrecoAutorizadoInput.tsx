@@ -36,6 +36,7 @@ export function PrecoAutorizadoInput({
   const [erro, setErro] = useState("");
   const [validando, setValidando] = useState(false);
   const inputPrecoRef = useRef<HTMLInputElement>(null);
+  const administrativa = origem !== "venda" && origem !== "orcamento";
 
   useEffect(() => {
     if (etapa === "bloqueado") setRascunho(value);
@@ -68,13 +69,13 @@ export function PrecoAutorizadoInput({
 
   const validarPin = async () => {
     if (pin.length < 4 || pin.length > 64) {
-      setErro("Informe a senha de operação.");
+      setErro(administrativa ? "Informe a senha do gerente." : "Informe a senha de operação.");
       return;
     }
     setValidando(true);
     setErro("");
     try {
-      await api.verificarPinAdministrador(pin, "alterar_preco");
+      await api.verificarPinAdministrador(pin, "alterar_preco", origem);
       setPinAutorizado(pin);
       setPin("");
       setEtapa("editando");
@@ -156,6 +157,7 @@ export function PrecoAutorizadoInput({
           <span className="shrink-0 text-amber-700" title="PIN necessário"><KeyRound size={13} /></span>
           <div className="min-w-20 flex-1">
             <PinAdministrativoInput
+              administrativa={administrativa}
               autoFocus
               value={pin}
               onChange={setPin}

@@ -640,6 +640,7 @@ export interface OrcamentoCompra {
   fornecedorId: string;
   fornecedorNome?: string;
   fornecedorTelefone?: string;
+  titulo?: string;
   data: string;
   validade?: string;
   subtotal: number;

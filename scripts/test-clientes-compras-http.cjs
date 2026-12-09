@@ -92,7 +92,27 @@ async function main() {
     // Edição com saldo pendente exige vencimento.
     await request('PUT', `/compras/${vale.id}`, { updatedAt: pago.compra.updatedAt, data: '2026-11-21', items: item(30) }, 400);
     await request('PUT', `/compras/${vale.id}`, { updatedAt: pago.compra.updatedAt, data: '2026-11-21', vencimento: '2026-12-28', items: item(30) });
-    console.log('OK: cliente, fornecedor e material editados continuam ativos; cliente renomeado na ordem alfabética; compras com custo pela data, vencimento e pagamento validados.');
+    // Orçamentos de compra: vários abertos ao mesmo tempo, cancelar/reabrir/excluir e volta ao cancelar a compra.
+    const itemOrc = [{ produtoId: produto.id, quantidade: 3, unidade: 'metro', custoEstimado: 25 }];
+    const orcA = await request('POST', '/orcamentos-compra', { fornecedorId: fornecedor.id, titulo: 'Dezembro', data: '2026-12-01', desconto: 0, items: itemOrc }, 201);
+    const orcB = await request('POST', '/orcamentos-compra', { fornecedorId: fornecedor.id, data: '2026-12-02', desconto: 0, items: itemOrc }, 201);
+    assert.equal(orcA.titulo, 'Dezembro');
+    let abertos = (await request('GET', `/orcamentos-compra?fornecedorId=${fornecedor.id}`)).filter(o => o.status === 'aberto');
+    assert.equal(abertos.length, 2, 'dois orçamentos abertos');
+    const editado = await request('POST', '/orcamentos-compra', { id: orcA.id, fornecedorId: fornecedor.id, titulo: 'Dezembro 2', data: '2026-12-01', desconto: 5, items: itemOrc });
+    assert.equal(editado.titulo, 'Dezembro 2'); assert.equal(Number(editado.total), 70);
+    await request('POST', `/orcamentos-compra/${orcB.id}/cancelar`);
+    await request('POST', '/orcamentos-compra', { id: orcB.id, fornecedorId: fornecedor.id, data: '2026-12-02', desconto: 0, items: itemOrc }, 409);
+    await request('DELETE', `/orcamentos-compra/${orcA.id}`, undefined, 409);
+    assert.equal((await request('POST', `/orcamentos-compra/${orcB.id}/reabrir`)).status, 'aberto');
+    await request('POST', `/orcamentos-compra/${orcB.id}/cancelar`);
+    await request('DELETE', `/orcamentos-compra/${orcB.id}`);
+    assert.ok(!(await request('GET', `/orcamentos-compra?fornecedorId=${fornecedor.id}`)).some(o => o.id === orcB.id));
+    const compraOrc = await request('POST', '/compras', { fornecedorId: fornecedor.id, orcamentoCompraId: orcA.id, data: '2026-12-03', valorPago: 70, formaPagamento: 'pix', desconto: 5, items: item(25).map(i => ({ ...i, quantidade: 3 })) }, 201);
+    assert.equal((await request('GET', `/orcamentos-compra?fornecedorId=${fornecedor.id}`)).find(o => o.id === orcA.id).status, 'convertido');
+    await request('POST', `/compras/${compraOrc.id}/cancelar`);
+    assert.equal((await request('GET', `/orcamentos-compra?fornecedorId=${fornecedor.id}`)).find(o => o.id === orcA.id).status, 'aberto', 'compra cancelada devolve o orçamento');
+    console.log('OK: cliente, fornecedor e material editados continuam ativos; cliente renomeado na ordem alfabética; compras com custo pela data, vencimento e pagamento validados; vários orçamentos de compra com cancelar, reabrir e excluir.');
   } catch (error) { console.error(logs.slice(-3000)); throw error; }
   finally { child.kill(); }
 }

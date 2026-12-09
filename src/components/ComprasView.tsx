@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  ArrowDown, ClipboardList, CreditCard, Eye, FileText, HandCoins, History, PackagePlus, Pencil,
-  Printer, Save, Search, ShoppingBag, Trash2, Truck, X
+  ArrowLeft, Ban, ClipboardList, Copy, CreditCard, Eye, FileText, HandCoins, History, PackagePlus, Pencil,
+  Plus, Printer, RotateCcw, Save, Search, ShoppingBag, Trash2, Truck, X
 } from "lucide-react";
+import { InfoTip } from "./InfoTip";
 import { Compra, Fornecedor, FornecedorProduto, OrcamentoCompra, Produto } from "../types";
 import { api } from "../lib/api";
 import { formatCurrency, formatDate, formatDecimal, parseBrazilianNumber, todayLocalIso } from "../lib/utils";
@@ -110,21 +111,25 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
   const [loading, setLoading] = useState(true);
   const [erroCarga, setErroCarga] = useState("");
   const [salvando, setSalvando] = useState(false);
-  const [mensagem, setMensagem] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
+  const [mensagem, setMensagem] = useState<{ tipo: "ok" | "erro"; texto: string; acao?: { rotulo: string; executar: () => void } } | null>(null);
   const [page, setPage] = useState(1);
   const [buscaHistorico, setBuscaHistorico] = useState("");
   const [valesPage, setValesPage] = useState(1);
   const [filtroStatusVales, setFiltroStatusVales] = useState<"abertos" | "quitados" | "todos">("abertos");
 
+  const [orcamentos, setOrcamentos] = useState<OrcamentoCompra[]>([]);
+  const [filtroOrcamentos, setFiltroOrcamentos] = useState<"abertos" | "todos">("abertos");
+  const [editorAberto, setEditorAberto] = useState(false);
   const [orcamentoAtual, setOrcamentoAtual] = useState<OrcamentoCompra | null>(null);
+  const [orcamentoTitulo, setOrcamentoTitulo] = useState("");
   const [orcamentoItems, setOrcamentoItems] = useState<ItemRascunho[]>([]);
   const [orcamentoData, setOrcamentoData] = useState(hoje());
   const [validade, setValidade] = useState(emDias(7));
   const [orcamentoDesconto, setOrcamentoDesconto] = useState("0");
   const [orcamentoObservacao, setOrcamentoObservacao] = useState("");
+  const [orcamentoSalvoAssinatura, setOrcamentoSalvoAssinatura] = useState("");
   const [previewOpen, setPreviewOpen] = useState(false);
   const [orcamentoPreview, setOrcamentoPreview] = useState<OrcamentoCompra | null>(null);
-  const [orcamentoExpandido, setOrcamentoExpandido] = useState(true);
 
   const [rascunhoCompra, setRascunhoCompra] = useState<ItemRascunho[] | null>(null);
   const [orcamentoOrigemCompraId, setOrcamentoOrigemCompraId] = useState("");
@@ -158,8 +163,7 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
       ]);
       setCompras(listaCompras);
       setCatalogo(listaCatalogo);
-      const aberto = listaOrcamentos.find(item => item.status === "aberto");
-      if (aberto) carregarOrcamentoNoFormulario(aberto, listaCatalogo);
+      setOrcamentos(listaOrcamentos);
     } catch (error: any) {
       setErroCarga(error.message || "Não foi possível carregar os dados do fornecedor.");
     } finally { setLoading(false); }
@@ -182,6 +186,9 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
   }, [modo, produtosCompra]);
 
   const atualizarCompras = async () => setCompras(await api.getCompras(fornecedorId));
+  const atualizarOrcamentos = async () => setOrcamentos(await api.getOrcamentosCompra(fornecedorId));
+  const substituirOrcamento = (registro: OrcamentoCompra) => setOrcamentos(atuais =>
+    atuais.some(item => item.id === registro.id) ? atuais.map(item => item.id === registro.id ? registro : item) : [registro, ...atuais]);
 
   const historicoPrecos = useMemo(() => {
     const mapa = new Map<string, Array<{ data: string; custo: number; quantidade: number; compra: number }>>();
@@ -242,22 +249,51 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
     }));
   };
 
-  const carregarOrcamentoNoFormulario = (orcamento: OrcamentoCompra, catalogoAtual: FornecedorProduto[]) => {
-    setOrcamentoAtual(orcamento);
-    setOrcamentoData(orcamento.data);
-    setValidade(orcamento.validade || emDias(7));
-    setOrcamentoDesconto(numeroBR(Number(orcamento.desconto)));
-    setOrcamentoObservacao(orcamento.observacao || "");
-    setOrcamentoItems(itensDoOrcamento(orcamento, catalogoAtual));
+  const assinaturaFormulario = (dados: { titulo: string; data: string; validade: string; desconto: string; observacao: string; items: ItemRascunho[] }) =>
+    JSON.stringify([dados.titulo.trim(), dados.data, dados.validade, parseBrazilianNumber(dados.desconto), dados.observacao.trim(),
+      dados.items.map(item => [item.produtoId, parseBrazilianNumber(item.quantidade), parseBrazilianNumber(item.custo)])]);
+  const preencherFormulario = (dados: { atual: OrcamentoCompra | null; titulo: string; data: string; validade: string; desconto: string; observacao: string; items: ItemRascunho[] }) => {
+    setOrcamentoAtual(dados.atual);
+    setOrcamentoTitulo(dados.titulo);
+    setOrcamentoData(dados.data);
+    setValidade(dados.validade);
+    setOrcamentoDesconto(dados.desconto);
+    setOrcamentoObservacao(dados.observacao);
+    setOrcamentoItems(dados.items);
+    setOrcamentoSalvoAssinatura(dados.atual ? assinaturaFormulario(dados) : assinaturaFormulario({ ...dados, items: [] }));
   };
+  const carregarOrcamentoNoFormulario = (orcamento: OrcamentoCompra) => preencherFormulario({
+    atual: orcamento, titulo: orcamento.titulo || "", data: orcamento.data, validade: orcamento.validade || "",
+    desconto: numeroBR(Number(orcamento.desconto)), observacao: orcamento.observacao || "", items: itensDoOrcamento(orcamento)
+  });
+  const limparOrcamento = () => preencherFormulario({ atual: null, titulo: "", data: hoje(), validade: emDias(7), desconto: "0", observacao: "", items: [] });
+  const formularioAlterado = editorAberto && assinaturaFormulario({
+    titulo: orcamentoTitulo, data: orcamentoData, validade, desconto: orcamentoDesconto, observacao: orcamentoObservacao, items: orcamentoItems
+  }) !== orcamentoSalvoAssinatura;
+  const nomeOrcamento = (orcamento: Pick<OrcamentoCompra, "numeroSequencial" | "titulo">) =>
+    `#${orcamento.numeroSequencial}${orcamento.titulo ? ` · ${orcamento.titulo}` : ""}`;
 
-  const limparOrcamento = () => {
-    setOrcamentoAtual(null);
-    setOrcamentoData(hoje());
-    setValidade(emDias(7));
-    setOrcamentoDesconto("0");
-    setOrcamentoObservacao("");
-    setOrcamentoItems([]);
+  const podeDescartarEdicao = async () => !formularioAlterado || confirmacao.confirmar({
+    titulo: "Descartar alterações", mensagem: "As alterações deste orçamento ainda não foram salvas.", textoConfirmar: "Descartar"
+  });
+  const novoOrcamento = async () => {
+    if (!await podeDescartarEdicao()) return;
+    limparOrcamento(); setEditorAberto(true); setMensagem(null);
+  };
+  const abrirOrcamento = async (orcamento: OrcamentoCompra) => {
+    if (orcamento.id !== orcamentoAtual?.id && !await podeDescartarEdicao()) return;
+    carregarOrcamentoNoFormulario(orcamento); setEditorAberto(true); setMensagem(null);
+  };
+  const duplicarOrcamento = async (orcamento: OrcamentoCompra) => {
+    if (!await podeDescartarEdicao()) return;
+    preencherFormulario({ atual: null, titulo: `${orcamento.titulo || `Orçamento #${orcamento.numeroSequencial}`} (cópia)`.slice(0, 80),
+      data: hoje(), validade: emDias(7), desconto: numeroBR(Number(orcamento.desconto)), observacao: orcamento.observacao || "", items: itensDoOrcamento(orcamento) });
+    setEditorAberto(true);
+    setMensagem({ tipo: "ok", texto: `Cópia de ${nomeOrcamento(orcamento)}. Salve para criar o novo orçamento.` });
+  };
+  const voltarParaLista = async () => {
+    if (!await podeDescartarEdicao()) return;
+    setEditorAberto(false); limparOrcamento();
   };
 
   const atualizarItens = (destino: "orcamento" | "compra", alterar: (items: ItemRascunho[]) => ItemRascunho[]) => {
@@ -301,46 +337,44 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
     setSalvando(true);
     try {
       const salvo = await api.saveOrcamentoCompra({
-        id: orcamentoAtual?.id, fornecedorId, data: orcamentoData, validade: validade || undefined,
+        id: orcamentoAtual?.id, fornecedorId, titulo: orcamentoTitulo.trim() || undefined, data: orcamentoData, validade: validade || undefined,
         desconto: totaisOrcamento.desconto, observacao: orcamentoObservacao || undefined,
         items: itensValidos(orcamentoItems).map((item) => ({ produtoId: item.produtoId, quantidade: parseBrazilianNumber(item.quantidade), unidade: item.unidade, custoEstimado: parseBrazilianNumber(item.custo) }))
       });
-      setOrcamentoAtual(salvo);
-      setOrcamentoPreview(salvo);
-      setMensagem({ tipo: "ok", texto: "Pedido de orçamento salvo. A tela para enviar ao fornecedor já está pronta." });
-      setPreviewOpen(true);
-    } catch (error: any) { setMensagem({ tipo: "erro", texto: error.message || "Não foi possível salvar o pedido." }); }
+      substituirOrcamento(salvo);
+      carregarOrcamentoNoFormulario(salvo);
+      setMensagem({ tipo: "ok", texto: `Orçamento ${nomeOrcamento(salvo)} salvo.`, acao: { rotulo: "Imprimir / enviar", executar: () => visualizarOrcamento(salvo) } });
+    } catch (error: any) { setMensagem({ tipo: "erro", texto: error.message || "Não foi possível salvar o orçamento." }); }
     finally { setSalvando(false); }
   };
 
-  const levarOrcamentoParaCompra = () => {
-    if (compraEmEdicao) return setMensagem({ tipo: "erro", texto: "Conclua ou cancele a edição da compra antes de carregar um orçamento." });
-    const origem = itensValidos(orcamentoItems);
-    if (origem.length === 0) return setMensagem({ tipo: "erro", texto: "Preencha as quantidades do orçamento antes de levar para a compra." });
-    setModo("compra");
-    setRascunhoCompra(origem.map((item) => ({ ...item })));
-    setOrcamentoOrigemCompraId(orcamentoAtual?.id || "");
-    setCompraDesconto(orcamentoDesconto);
-    setCompraObservacao(orcamentoObservacao);
-    setMensagem({ tipo: "ok", texto: "Itens carregados na conferência. Corrija quantidade, metragem e custo conforme o material recebido." });
-    window.setTimeout(() => document.getElementById("entrada-compra")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+  const prepararCompraComItens = (itens: ItemRascunho[], origem: { id: string; desconto: string; observacao: string } | null) => {
+    if (compraEmEdicao) { setMensagem({ tipo: "erro", texto: "Termine ou cancele a edição da compra antes." }); return false; }
+    if (itens.length === 0) { setMensagem({ tipo: "erro", texto: "Informe a quantidade de pelo menos um produto." }); return false; }
+    setRascunhoCompra(itens.map((item) => ({ ...item })));
+    setOrcamentoOrigemCompraId(origem?.id || "");
+    setCompraDesconto(origem?.desconto || "0");
+    setCompraObservacao(origem?.observacao || "");
+    return true;
   };
 
-  const carregarOrcamentoNaCompra = () => {
-    if (!orcamentoAtual) return;
-    setRascunhoCompra(itensDoOrcamento(orcamentoAtual));
-    setOrcamentoOrigemCompraId(orcamentoAtual.id);
-    setCompraDesconto(numeroBR(Number(orcamentoAtual.desconto)));
-    setCompraObservacao(orcamentoAtual.observacao || "");
-    setMensagem({ tipo: "ok", texto: `Pedido #${orcamentoAtual.numeroSequencial} carregado. Confira o que chegou antes de finalizar.` });
+  // Do editor: leva o que está na tela (mesmo sem salvar) para a conferência.
+  const levarOrcamentoParaCompra = () => {
+    if (!prepararCompraComItens(itensValidos(orcamentoItems), orcamentoAtual ? { id: orcamentoAtual.id, desconto: orcamentoDesconto, observacao: orcamentoObservacao } : null)) return;
+    setModo("compra");
+    setMensagem({ tipo: "ok", texto: orcamentoAtual ? `Orçamento ${nomeOrcamento(orcamentoAtual)} na compra. Confira o que chegou.` : "Itens na compra. Confira o que chegou." });
+  };
+
+  const carregarOrcamentoNaCompra = (orcamento: OrcamentoCompra) => {
+    if (!prepararCompraComItens(itensDoOrcamento(orcamento), { id: orcamento.id, desconto: numeroBR(Number(orcamento.desconto)), observacao: orcamento.observacao || "" })) return;
+    setModo("compra");
+    setMensagem({ tipo: "ok", texto: `Orçamento ${nomeOrcamento(orcamento)} na compra. Confira o que chegou.` });
   };
 
   const carregarHabituaisNaCompra = () => {
     setOrcamentoOrigemCompraId("");
     setRascunhoCompra(null);
-    setMensagem(itensRecentes.length > 0
-      ? { tipo: "ok", texto: `${itensRecentes.length} produto(s) único(s) carregado(s) das últimas ${ultimasCincoComprasFornecedor.length} compra(s) deste fornecedor.` }
-      : { tipo: "erro", texto: "Este fornecedor ainda não possui compras anteriores para carregar. Adicione os produtos pela busca." });
+    setMensagem(itensRecentes.length > 0 ? null : { tipo: "erro", texto: "Nenhuma compra anterior deste fornecedor." });
   };
 
   const limparCompra = () => {
@@ -376,16 +410,17 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
         valorPago: pago, formaPagamento, vencimento: vencimento || undefined, observacao: compraObservacao || undefined, items
       });
       const valeEmitido = !compraEmEdicao && formaPagamento === "vale";
-      if (!compraEmEdicao && orcamentoOrigemCompraId && orcamentoOrigemCompraId === orcamentoAtual?.id) limparOrcamento();
+      if (!compraEmEdicao && orcamentoOrigemCompraId && orcamentoOrigemCompraId === orcamentoAtual?.id) { limparOrcamento(); setEditorAberto(false); }
       limparCompra();
-      setMensagem({ tipo: "ok", texto: compraEmEdicao ? "Alterações da compra salvas com segurança." : valeEmitido ? "Compra finalizada e Vale emitido para acompanhamento dos pagamentos." : "Compra finalizada. Os produtos novos agora fazem parte dos habituais deste fornecedor." });
+      setMensagem({ tipo: "ok", texto: compraEmEdicao ? "Compra atualizada." : valeEmitido ? "Compra finalizada e Vale emitido." : "Compra finalizada." });
       if (valeEmitido) { setFiltroStatusVales("abertos"); setValesPage(1); }
       else setPage(1);
       setModo(valeEmitido ? "vales" : "historico");
       try {
-        const [listaCompras, listaCatalogo] = await Promise.all([api.getCompras(fornecedorId), api.getFornecedorProdutos(fornecedorId, true)]);
+        const [listaCompras, listaCatalogo, listaOrcamentos] = await Promise.all([api.getCompras(fornecedorId), api.getFornecedorProdutos(fornecedorId, true), api.getOrcamentosCompra(fornecedorId)]);
         setCompras(listaCompras);
         setCatalogo(listaCatalogo);
+        setOrcamentos(listaOrcamentos);
       } catch {
         setMensagem({ tipo: "erro", texto: "Compra salva. Selecione novamente o fornecedor para atualizar os registros." });
       }
@@ -408,7 +443,7 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
       codigo: item.produtoCodigo, unidade: item.unidade, quantidade: numeroBR(Number(item.quantidade)),
       custo: numeroBR(Number(item.custoUnitario)), habitual: associados.has(item.produtoId)
     })));
-    setMensagem({ tipo: "ok", texto: `Editando a compra #${compra.numeroSequencial}. O fornecedor e os pagamentos já registrados não podem ser trocados.` });
+    setMensagem(null);
   };
 
   const visualizarOrcamento = (registro: OrcamentoCompra) => {
@@ -422,26 +457,54 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
     try {
       await api.createPagamentoCompra(compra.id, { data: hoje(), valor, formaPagamento: pagamentoForma });
       setPagandoId(null); setPagamentoValor(""); if (modo === "vales") setValesPage(1); await atualizarCompras();
-      setMensagem({ tipo: "ok", texto: "Pagamento registrado e saldo atualizado." });
+      setMensagem({ tipo: "ok", texto: "Pagamento registrado." });
     } catch (error: any) { setMensagem({ tipo: "erro", texto: error.message || "Não foi possível registrar o pagamento." }); }
   };
 
   const cancelarCompra = async (compra: Compra) => {
-    if (!await confirmacao.confirmar({ titulo: "Cancelar compra", mensagem: "A compra e seus pagamentos serão cancelados. Os custos voltarão à última compra válida.", textoConfirmar: "Cancelar compra" })) return;
-    try { await api.cancelarCompra(compra.id); await atualizarCompras(); }
+    if (!await confirmacao.confirmar({ titulo: "Cancelar compra", mensagem: `Cancelar a compra #${compra.numeroSequencial} e seus pagamentos?${compra.orcamentoCompraId ? " O orçamento de origem volta a ficar aberto." : ""}`, textoConfirmar: "Cancelar compra" })) return;
+    try {
+      await api.cancelarCompra(compra.id);
+      await Promise.all([atualizarCompras(), atualizarOrcamentos()]);
+      setMensagem({ tipo: "ok", texto: `Compra #${compra.numeroSequencial} cancelada.` });
+    }
     catch (error: any) { setMensagem({ tipo: "erro", texto: error.message || "Não foi possível cancelar a compra." }); }
   };
 
+  const reabrirOrcamento = async (orcamento: OrcamentoCompra) => {
+    setSalvando(true);
+    try {
+      const reaberto = await api.reabrirOrcamentoCompra(orcamento.id);
+      substituirOrcamento(reaberto);
+      setMensagem({ tipo: "ok", texto: `Orçamento ${nomeOrcamento(reaberto)} reaberto.` });
+    }
+    catch (error: any) { setMensagem({ tipo: "erro", texto: error.message || "Não foi possível reabrir o orçamento." }); }
+    finally { setSalvando(false); }
+  };
+
   const cancelarOrcamento = async (orcamento: OrcamentoCompra) => {
-    if (!await confirmacao.confirmar({ titulo: "Cancelar pedido", mensagem: `Cancelar o pedido de orçamento #${orcamento.numeroSequencial}?`, textoConfirmar: "Cancelar pedido" })) return;
+    if (!await confirmacao.confirmar({ titulo: "Cancelar orçamento", mensagem: `Cancelar o orçamento ${nomeOrcamento(orcamento)}? Dá para reabrir depois.`, textoConfirmar: "Cancelar orçamento" })) return;
     setSalvando(true);
     try {
       await api.cancelarOrcamentoCompra(orcamento.id);
-      limparOrcamento();
+      substituirOrcamento({ ...orcamento, status: "cancelado" });
+      if (orcamentoAtual?.id === orcamento.id) { limparOrcamento(); setEditorAberto(false); }
       if (orcamentoOrigemCompraId === orcamento.id) setOrcamentoOrigemCompraId("");
-      setMensagem({ tipo: "ok", texto: "Orçamento cancelado." });
+      setMensagem({ tipo: "ok", texto: `Orçamento ${nomeOrcamento(orcamento)} cancelado.`, acao: { rotulo: "Desfazer", executar: () => void reabrirOrcamento(orcamento) } });
     }
-    catch (error: any) { setMensagem({ tipo: "erro", texto: error.message || "Não foi possível cancelar o pedido." }); }
+    catch (error: any) { setMensagem({ tipo: "erro", texto: error.message || "Não foi possível cancelar o orçamento." }); }
+    finally { setSalvando(false); }
+  };
+
+  const excluirOrcamento = async (orcamento: OrcamentoCompra) => {
+    if (!await confirmacao.confirmar({ titulo: "Excluir orçamento", mensagem: `Remover o orçamento ${nomeOrcamento(orcamento)} da lista?`, textoConfirmar: "Excluir" })) return;
+    setSalvando(true);
+    try {
+      await api.excluirOrcamentoCompra(orcamento.id);
+      setOrcamentos(atuais => atuais.filter(item => item.id !== orcamento.id));
+      setMensagem({ tipo: "ok", texto: `Orçamento ${nomeOrcamento(orcamento)} excluído.` });
+    }
+    catch (error: any) { setMensagem({ tipo: "erro", texto: error.message || "Não foi possível excluir o orçamento." }); }
     finally { setSalvando(false); }
   };
 
@@ -492,17 +555,73 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
     saldo: totais.saldo + Number(compra.saldoRestante)
   }), { total: 0, pago: 0, saldo: 0 });
 
-  const formularioOrcamento = <section className="overflow-visible rounded-xl bg-slate-50 shadow-sm">
-    <div className="flex items-center justify-between rounded-t-xl bg-blue-800 px-3 py-2 text-white">
-      <div className="flex items-center gap-2"><FileText size={18}/><strong className="text-sm uppercase">{orcamentoAtual ? `Editar orçamento #${orcamentoAtual.numeroSequencial}` : "Novo orçamento ao fornecedor"}</strong></div>
-      <button type="button" aria-expanded={orcamentoExpandido} onClick={() => setOrcamentoExpandido(atual => !atual)} className="rounded border border-white/30 px-2 py-1 text-[10px] font-black">{orcamentoExpandido ? "RECOLHER" : "EXPANDIR"}</button>
+  const orcamentosAbertos = orcamentos.filter(item => item.status === "aberto");
+  const orcamentosVisiveis = filtroOrcamentos === "abertos" ? orcamentosAbertos : orcamentos;
+  const situacaoOrcamento = (orcamento: OrcamentoCompra) => {
+    if (orcamento.status === "convertido") return { texto: "Comprado", classe: "bg-emerald-100 text-emerald-800" };
+    if (orcamento.status === "cancelado") return { texto: "Cancelado", classe: "bg-slate-200 text-slate-600" };
+    if (orcamento.validade && orcamento.validade < hoje()) return { texto: "Vencido", classe: "bg-amber-100 text-amber-800" };
+    return { texto: "Aberto", classe: "bg-blue-100 text-blue-800" };
+  };
+  const botaoAcao = "inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-black disabled:opacity-50";
+
+  const listaOrcamentos = <section className="overflow-hidden rounded-xl border border-blue-200 bg-white shadow-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200 bg-blue-50 p-3">
+      <h3 className="flex items-center gap-2 font-black text-blue-950"><ClipboardList size={18}/> Orçamentos <span className="rounded-full bg-blue-700 px-2 py-0.5 text-[10px] text-white">{orcamentosAbertos.length} aberto(s)</span></h3>
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Filtrar orçamentos" className="flex rounded-lg border border-blue-200 bg-white p-0.5 text-xs font-black">
+          {(["abertos", "todos"] as const).map(filtro => <button key={filtro} type="button" aria-pressed={filtroOrcamentos === filtro} onClick={() => setFiltroOrcamentos(filtro)} className={`rounded-md px-3 py-1.5 ${filtroOrcamentos === filtro ? "bg-blue-700 text-white" : "text-blue-900"}`}>{filtro === "abertos" ? "Abertos" : "Todos"}</button>)}
+        </div>
+        <button type="button" onClick={novoOrcamento} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-sm font-black text-white"><Plus size={16}/>Novo orçamento</button>
+      </div>
     </div>
-    {orcamentoExpandido && <div className="space-y-3 p-2">
-      <div className="flex flex-col gap-2 rounded-lg border border-blue-200 bg-white p-2 sm:flex-row"><SeletorProduto fornecedorReferencia={fornecedor?.referencia} produtos={produtosFornecedor} associados={associados} bloqueados={new Set(orcamentoItems.map((item) => item.produtoId))} onAdicionar={(produto) => adicionarItem("orcamento", produto)}/><input type="date" aria-label="Data do orçamento" value={orcamentoData} onChange={(event) => setOrcamentoData(event.target.value)} className="rounded-lg border px-2 text-xs font-bold"/><input type="date" aria-label="Validade" value={validade} onChange={(event) => setValidade(event.target.value)} className="rounded-lg border px-2 text-xs font-bold"/></div>
-      {orcamentoItems.length === 0 ? <div className="rounded-lg border border-dashed border-blue-300 p-8 text-center text-sm font-bold text-slate-500">Adicione produtos vinculados a este fornecedor.</div> : renderTabelaItens("orcamento", orcamentoItems)}
-      <div className="grid gap-3 lg:grid-cols-[1fr_300px]"><textarea rows={2} value={orcamentoObservacao} onChange={(event) => setOrcamentoObservacao(event.target.value)} placeholder="Observações para o fornecedor..." className="rounded-lg border border-blue-200 p-3 text-sm"/><div className="space-y-2 rounded-lg bg-blue-50 p-3 text-sm"><div className="flex justify-between"><span>Estimativa interna</span><strong>{formatCurrency(totaisOrcamento.subtotal)}</strong></div><label className="flex justify-between">Desconto<input value={orcamentoDesconto} onChange={(event) => setOrcamentoDesconto(event.target.value)} className="w-24 rounded border px-2 py-1 text-right"/></label><div className="flex justify-between border-t pt-2"><strong>Total</strong><strong>{formatCurrency(totaisOrcamento.total)}</strong></div></div></div>
-      <div className="flex flex-wrap gap-2"><button type="button" disabled={salvando} onClick={salvarOrcamento} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-black text-white"><Save size={17}/>{orcamentoAtual ? "Salvar alterações" : "Salvar orçamento"}</button>{orcamentoAtual && <button type="button" onClick={() => visualizarOrcamento(orcamentoAtual)} className="rounded-xl border border-blue-300 px-4 py-3 text-sm font-black text-blue-800"><Printer size={17} className="mr-1 inline"/>Tela para enviar</button>}{gerente && orcamentoAtual && <button type="button" disabled={salvando} onClick={() => cancelarOrcamento(orcamentoAtual)} className="rounded-xl border border-red-200 px-4 py-3 text-sm font-black text-red-700">Cancelar orçamento</button>}<button type="button" disabled={salvando} onClick={levarOrcamentoParaCompra} className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-black text-amber-900">Levar para conferência <ArrowDown size={17} className="inline"/></button></div>
-    </div>}
+    {orcamentosVisiveis.length === 0 ? <p className="p-8 text-center text-sm font-bold text-slate-500">{filtroOrcamentos === "abertos" ? "Nenhum orçamento aberto." : "Nenhum orçamento."}</p> : <ul className="divide-y divide-slate-100">
+      {orcamentosVisiveis.map(orcamento => {
+        const situacao = situacaoOrcamento(orcamento);
+        const aberto = orcamento.status === "aberto";
+        return <li key={orcamento.id} className={`flex flex-col gap-2 p-3 lg:flex-row lg:items-center ${aberto ? "" : "bg-slate-50/60"}`}>
+          <button type="button" disabled={!aberto} onClick={() => abrirOrcamento(orcamento)} className="min-w-0 flex-1 text-left disabled:cursor-default" aria-label={`Abrir orçamento ${nomeOrcamento(orcamento)}`}>
+            <span className="flex flex-wrap items-center gap-2"><strong className="font-mono text-blue-900">#{orcamento.numeroSequencial}</strong><strong className="truncate text-slate-950">{orcamento.titulo || "Sem nome"}</strong><span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${situacao.classe}`}>{situacao.texto}</span></span>
+            <span className="mt-0.5 block text-xs text-slate-500">{formatDate(orcamento.data)}{orcamento.validade ? ` · válido até ${formatDate(orcamento.validade)}` : ""} · {orcamento.items.length} item(ns) · <strong className="font-mono text-slate-800">{formatCurrency(orcamento.total)}</strong></span>
+          </button>
+          <div className="flex flex-wrap gap-1.5">
+            {aberto && <button type="button" onClick={() => abrirOrcamento(orcamento)} className={`${botaoAcao} border-blue-200 text-blue-800`}><Pencil size={14}/>Editar</button>}
+            {aberto && <button type="button" onClick={() => carregarOrcamentoNaCompra(orcamento)} className={`${botaoAcao} border-amber-300 bg-amber-50 text-amber-900`}><ShoppingBag size={14}/>Comprar</button>}
+            <button type="button" onClick={() => visualizarOrcamento(orcamento)} title="Imprimir / enviar ao fornecedor" aria-label={`Imprimir orçamento ${orcamento.numeroSequencial}`} className={`${botaoAcao} border-slate-300 text-slate-700`}><Printer size={14}/></button>
+            <button type="button" onClick={() => duplicarOrcamento(orcamento)} title="Duplicar" aria-label={`Duplicar orçamento ${orcamento.numeroSequencial}`} className={`${botaoAcao} border-slate-300 text-slate-700`}><Copy size={14}/></button>
+            {gerente && aberto && <button type="button" disabled={salvando} onClick={() => cancelarOrcamento(orcamento)} title="Cancelar" aria-label={`Cancelar orçamento ${orcamento.numeroSequencial}`} className={`${botaoAcao} border-red-200 text-red-700`}><Ban size={14}/></button>}
+            {gerente && orcamento.status === "cancelado" && <button type="button" disabled={salvando} onClick={() => reabrirOrcamento(orcamento)} className={`${botaoAcao} border-blue-200 text-blue-800`}><RotateCcw size={14}/>Reabrir</button>}
+            {gerente && orcamento.status === "cancelado" && <button type="button" disabled={salvando} onClick={() => excluirOrcamento(orcamento)} title="Excluir" aria-label={`Excluir orçamento ${orcamento.numeroSequencial}`} className={`${botaoAcao} border-red-200 text-red-700`}><Trash2 size={14}/></button>}
+          </div>
+        </li>;
+      })}
+    </ul>}
+  </section>;
+
+  const formularioOrcamento = <section className="overflow-visible rounded-xl bg-slate-50 shadow-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl bg-blue-800 px-3 py-2 text-white">
+      <div className="flex min-w-0 items-center gap-2">
+        <button type="button" onClick={voltarParaLista} aria-label="Voltar aos orçamentos" title="Voltar aos orçamentos" className="rounded-lg border border-white/30 p-1.5 hover:bg-white/10"><ArrowLeft size={16}/></button>
+        <FileText size={18}/><strong className="truncate text-sm uppercase">{orcamentoAtual ? `Orçamento ${nomeOrcamento(orcamentoAtual)}` : "Novo orçamento"}</strong>
+        {formularioAlterado && <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-amber-950">NÃO SALVO</span>}
+      </div>
+    </div>
+    <div className="space-y-3 p-2">
+      <div className="grid gap-2 rounded-lg border border-blue-200 bg-white p-2 sm:grid-cols-[1fr_160px_160px]">
+        <label className="text-[10px] font-black uppercase text-slate-600">Nome do orçamento<input value={orcamentoTitulo} maxLength={80} onChange={(event) => setOrcamentoTitulo(event.target.value)} placeholder="Ex.: Reposição de dezembro" className="mt-1 min-h-10 w-full rounded-lg border px-3 text-sm font-bold normal-case outline-none focus:border-blue-600"/></label>
+        <label className="text-[10px] font-black uppercase text-slate-600">Data<input type="date" aria-label="Data do orçamento" value={orcamentoData} onChange={(event) => setOrcamentoData(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-2 text-xs font-bold"/></label>
+        <label className="text-[10px] font-black uppercase text-slate-600">Validade<input type="date" aria-label="Validade" value={validade} onChange={(event) => setValidade(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-2 text-xs font-bold"/></label>
+      </div>
+      <div className="rounded-lg border border-blue-200 bg-white p-2"><SeletorProduto fornecedorReferencia={fornecedor?.referencia} produtos={produtosFornecedor} associados={associados} bloqueados={new Set(orcamentoItems.map((item) => item.produtoId))} onAdicionar={(produto) => adicionarItem("orcamento", produto)}/></div>
+      {orcamentoItems.length === 0 ? <div className="rounded-lg border border-dashed border-blue-300 p-8 text-center text-sm font-bold text-slate-500">Busque os produtos acima.</div> : renderTabelaItens("orcamento", orcamentoItems)}
+      <div className="grid gap-3 lg:grid-cols-[1fr_300px]"><textarea rows={2} value={orcamentoObservacao} onChange={(event) => setOrcamentoObservacao(event.target.value)} placeholder="Observações para o fornecedor..." className="rounded-lg border border-blue-200 p-3 text-sm"/><div className="space-y-2 rounded-lg bg-blue-50 p-3 text-sm"><div className="flex justify-between"><span className="flex items-center gap-1">Estimativa <InfoTip texto="Valor interno. Não aparece no pedido impresso."/></span><strong>{formatCurrency(totaisOrcamento.subtotal)}</strong></div><label className="flex justify-between">Desconto<input value={orcamentoDesconto} onChange={(event) => setOrcamentoDesconto(event.target.value)} className="w-24 rounded border px-2 py-1 text-right"/></label><div className="flex justify-between border-t pt-2"><strong>Total</strong><strong>{formatCurrency(totaisOrcamento.total)}</strong></div></div></div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={salvando || (Boolean(orcamentoAtual) && !formularioAlterado)} onClick={salvarOrcamento} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-black text-white disabled:opacity-50"><Save size={17}/>{orcamentoAtual ? "Salvar alterações" : "Salvar orçamento"}</button>
+        {orcamentoAtual && !formularioAlterado && <button type="button" onClick={() => visualizarOrcamento(orcamentoAtual)} className="rounded-xl border border-blue-300 px-4 py-3 text-sm font-black text-blue-800"><Printer size={17} className="mr-1 inline"/>Imprimir / enviar</button>}
+        <button type="button" disabled={salvando} onClick={levarOrcamentoParaCompra} className="inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-black text-amber-900"><ShoppingBag size={17}/>Comprar</button>
+        {gerente && orcamentoAtual && <button type="button" disabled={salvando} onClick={() => cancelarOrcamento(orcamentoAtual)} className="rounded-xl border border-red-200 px-4 py-3 text-sm font-black text-red-700"><Ban size={16} className="mr-1 inline"/>Cancelar</button>}
+      </div>
+    </div>
   </section>;
 
   return <>
@@ -517,31 +636,41 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
       </div>
     </div></div>}
     {previewOpen && orcamentoPreview && <div id="print-orcamento-compra" className="fixed inset-0 z-[90] overflow-y-auto bg-slate-950/70 p-3 sm:p-6 print:absolute print:bg-white print:p-0"><div className="mx-auto w-full max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-w-[calc(100vw-3rem)] print:max-w-none print:rounded-none print:shadow-none">
-      <div className="sticky top-0 z-10 flex flex-col gap-3 border-b bg-white p-4 sm:flex-row sm:items-center sm:justify-between print:hidden"><div><h3 className="font-black">Pedido pronto para enviar ao fornecedor</h3><p className="text-xs text-slate-600">Os custos internos não aparecem na impressão.</p></div><div className="grid grid-cols-[1fr_1fr_auto] gap-2"><button type="button" onClick={() => window.print()} className="rounded-xl bg-amber-700 px-3 py-2 text-xs font-black text-white"><Printer size={15} className="mr-1 inline"/> Imprimir</button><button type="button" onClick={() => window.print()} className="rounded-xl border border-amber-300 px-3 py-2 text-xs font-black text-amber-900"><FileText size={15} className="mr-1 inline"/> Salvar PDF</button><button type="button" onClick={() => { setPreviewOpen(false); setOrcamentoPreview(null); }} className="rounded-lg border p-2" aria-label="Fechar"><X size={18}/></button></div></div>
+      <div className="sticky top-0 z-10 flex flex-col gap-3 border-b bg-white p-4 sm:flex-row sm:items-center sm:justify-between print:hidden"><h3 className="flex items-center gap-1.5 font-black">Pedido {nomeOrcamento(orcamentoPreview)} <InfoTip texto="Os custos internos não aparecem na impressão."/></h3><div className="grid grid-cols-[1fr_1fr_auto] gap-2"><button type="button" onClick={() => window.print()} className="rounded-xl bg-amber-700 px-3 py-2 text-xs font-black text-white"><Printer size={15} className="mr-1 inline"/> Imprimir</button><button type="button" onClick={() => window.print()} className="rounded-xl border border-amber-300 px-3 py-2 text-xs font-black text-amber-900"><FileText size={15} className="mr-1 inline"/> Salvar PDF</button><button type="button" onClick={() => { setPreviewOpen(false); setOrcamentoPreview(null); }} className="rounded-lg border p-2" aria-label="Fechar"><X size={18}/></button></div></div>
       <div className="max-w-full overflow-x-auto bg-slate-200 p-3 print:overflow-visible print:bg-white print:p-0"><OrcamentoCompraComprovante orcamento={orcamentoPreview} fornecedor={fornecedor}/></div>
     </div></div>}
 
     <nav aria-label="Áreas de compras" className="sticky top-0 z-30 grid grid-cols-2 gap-1 rounded-xl border border-amber-300 bg-amber-50/95 p-1.5 shadow-sm backdrop-blur sm:grid-cols-4 print:hidden">
-      <button type="button" onClick={() => setModo("orcamento")} className={`module-tab justify-center ${modo === "orcamento" ? "module-tab-active" : ""}`}><ClipboardList size={17}/><span>Orçamento</span></button>
+      <button type="button" onClick={() => setModo("orcamento")} className={`module-tab justify-center ${modo === "orcamento" ? "module-tab-active" : ""}`}><ClipboardList size={17}/><span>Orçamentos</span></button>
       <button type="button" onClick={() => setModo("compra")} className={`module-tab justify-center ${modo === "compra" ? "module-tab-active" : ""}`}><ShoppingBag size={17}/><span>Compra</span></button>
       <button type="button" onClick={() => setModo("historico")} className={`module-tab justify-center ${modo === "historico" ? "module-tab-active" : ""}`}><History size={17}/><span>Histórico</span></button>
       <button type="button" onClick={() => setModo("vales")} className={`module-tab justify-center ${modo === "vales" ? "module-tab-active" : ""}`}><HandCoins size={17}/><span>Vales</span></button>
     </nav>
 
-    {mensagem && <div className={`rounded-xl border p-3 text-sm font-bold ${mensagem.tipo === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-red-800"}`}>{mensagem.texto}</div>}
+    {mensagem && <div role={mensagem.tipo === "erro" ? "alert" : "status"} className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold ${mensagem.tipo === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-red-800"}`}>
+      <span className="flex-1">{mensagem.texto}</span>
+      {mensagem.acao && <button type="button" onClick={() => { const acao = mensagem.acao!; setMensagem(null); acao.executar(); }} className="rounded-lg border border-current px-2.5 py-1 text-xs font-black">{mensagem.acao.rotulo}</button>}
+      <button type="button" onClick={() => setMensagem(null)} aria-label="Fechar aviso" className="rounded p-1 opacity-70 hover:opacity-100"><X size={14}/></button>
+    </div>}
     {loading ? <div className="py-16 text-center font-bold text-slate-500">Carregando dados do fornecedor…</div> : erroCarga ? (
       <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-800">
         {erroCarga}<button type="button" className="underline" onClick={carregarFornecedor}>Tentar novamente</button>
       </div>
     ) : <>
-      {modo === "orcamento" && formularioOrcamento}
+      {modo === "orcamento" && (editorAberto ? formularioOrcamento : listaOrcamentos)}
       {modo === "compra" && <div className="space-y-3">
         {compraEmEdicao && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-300 bg-violet-50 p-3"><strong className="text-violet-950">Editando compra #{compraEmEdicao.numeroSequencial}</strong><button type="button" onClick={() => { limparCompra(); setMensagem(null); setModo("historico"); }} className="rounded-lg border border-violet-300 bg-white px-3 py-2 text-xs font-black text-violet-800">Cancelar edição</button></div>}
-        <section id="entrada-compra" className="overflow-visible rounded-xl bg-slate-50 shadow-sm"><div className="flex items-center justify-between rounded-t-xl bg-amber-700 px-3 py-2 text-white"><div className="flex items-center gap-2"><ShoppingBag size={18}/><strong className="text-sm uppercase">Compra • entrada conferida</strong></div><span className="rounded bg-white/15 px-2 py-1 text-[10px] font-black">{compraEmEdicao ? "EDIÇÃO" : "CONFIRA O QUE CHEGOU"}</span></div><div className="space-y-3 p-2">
+        <section id="entrada-compra" className="overflow-visible rounded-xl bg-slate-50 shadow-sm"><div className="flex items-center justify-between rounded-t-xl bg-amber-700 px-3 py-2 text-white"><div className="flex items-center gap-2"><ShoppingBag size={18}/><strong className="text-sm uppercase">{compraEmEdicao ? `Editar compra #${compraEmEdicao.numeroSequencial}` : "Nova compra"}</strong><InfoTip texto="Lance o que realmente chegou: quantidade, metragem e custo recebidos." className="text-white"/></div></div><div className="space-y-3 p-2">
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
             <input type="date" aria-label="Data da compra" value={compraData} onChange={event => setCompraData(event.target.value)} className="min-h-11 rounded-xl border border-amber-300 bg-white px-3 text-sm font-bold"/>
-            {!compraEmEdicao && orcamentoAtual && <button type="button" onClick={carregarOrcamentoNaCompra} className="min-h-11 rounded-xl bg-amber-700 px-4 text-sm font-black text-white">Carregar orçamento #{orcamentoAtual.numeroSequencial}</button>}
-            {!compraEmEdicao && orcamentoOrigemCompraId && <span className="text-xs font-bold text-amber-900">Orçamento vinculado à compra</span>}
+            {!compraEmEdicao && orcamentosAbertos.length > 0 && <select aria-label="Carregar orçamento na compra" value="" onChange={event => { const escolhido = orcamentosAbertos.find(item => item.id === event.target.value); if (escolhido) carregarOrcamentoNaCompra(escolhido); }} className="min-h-11 min-w-0 max-w-full rounded-xl border border-amber-400 bg-white px-3 text-sm font-black text-amber-950">
+              <option value="">Carregar orçamento…</option>
+              {orcamentosAbertos.map(item => <option key={item.id} value={item.id}>{nomeOrcamento(item)} — {formatCurrency(item.total)}</option>)}
+            </select>}
+            {!compraEmEdicao && orcamentoOrigemCompraId && (() => {
+              const origem = orcamentos.find(item => item.id === orcamentoOrigemCompraId);
+              return <span className="inline-flex items-center gap-1 rounded-full bg-amber-200 py-1 pl-3 pr-1 text-xs font-black text-amber-950">Do orçamento {origem ? nomeOrcamento(origem) : ""}<button type="button" onClick={() => setOrcamentoOrigemCompraId("")} aria-label="Desvincular orçamento" title="Desvincular orçamento" className="rounded-full p-0.5 hover:bg-amber-300"><X size={13}/></button></span>;
+            })()}
           </div>
           {produtosCompra ? (
             <div className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-white p-2 sm:flex-row">
@@ -551,8 +680,8 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
           ) : erroProdutosCompra ? (
             <p role="alert" className="text-sm text-red-800">{erroProdutosCompra} <button type="button" className="font-bold underline" onClick={carregarProdutosCompra}>Tentar novamente</button></p>
           ) : <p className="text-sm text-slate-500">Carregando a busca de produtos…</p>}
-          {compraItems.length === 0 ? <div className="rounded-lg border border-dashed border-amber-300 p-8 text-center text-sm font-bold text-slate-500">Carregue um orçamento, os produtos das últimas cinco compras ou pesquise um produto.</div> : renderTabelaItens("compra", compraItems)}
-          <div className="grid gap-3 xl:grid-cols-[1fr_340px]"><div className="space-y-2"><textarea rows={2} value={compraObservacao} onChange={(event) => setCompraObservacao(event.target.value)} placeholder="Nota fiscal, prazo ou observações..." className="w-full rounded-lg border border-amber-200 p-3 text-sm"/><div className="grid gap-2 sm:grid-cols-3"><label className="text-xs font-bold">{compraEmEdicao ? "Pago já registrado" : "Valor pago agora"}<span className="mt-1 flex gap-1"><input disabled={Boolean(compraEmEdicao)} inputMode="decimal" value={valorPago} onChange={(event) => setValorPago(event.target.value)} className="min-w-0 flex-1 rounded-lg border px-3 py-2 disabled:bg-slate-100"/>{!compraEmEdicao && formaPagamento !== "vale" && <button type="button" onClick={() => setValorPago(numeroBR(Math.round(totaisCompra.total * 100) / 100))} className="shrink-0 rounded-lg border border-amber-300 bg-white px-2 text-[10px] font-black uppercase text-amber-900">Pagar total</button>}</span></label><label className="text-xs font-bold">Forma / condição<select disabled={Boolean(compraEmEdicao)} value={formaPagamento} onChange={(event) => { const forma = event.target.value; setFormaPagamento(forma); if (forma === "vale" && !vencimento) setVencimento(emDias(30)); }} className="mt-1 w-full rounded-lg border px-3 py-2 disabled:bg-slate-100"><option value="pix">PIX</option><option value="dinheiro">Dinheiro</option><option value="boleto">Boleto</option><option value="transferencia">Transferência</option><option value="cartao">Cartão</option><option value="vale">Vale — pagar depois</option></select></label><label className="text-xs font-bold">Vencimento do saldo<input type="date" value={vencimento} onChange={(event) => setVencimento(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2"/></label></div>{!compraEmEdicao && formaPagamento === "vale" && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">O restante ficará no vale.</p>}</div><div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm"><div className="flex justify-between"><span>Subtotal</span><strong>{formatCurrency(totaisCompra.subtotal)}</strong></div><label className="flex items-center justify-between">Desconto<input value={compraDesconto} onChange={(event) => setCompraDesconto(event.target.value)} className="w-24 rounded border px-2 py-1 text-right"/></label><div className="flex justify-between border-t border-amber-200 pt-2 text-base"><strong>Total</strong><strong>{formatCurrency(totaisCompra.total)}</strong></div><button type="button" disabled={salvando} onClick={finalizarCompra} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-700 px-4 py-3 text-sm font-black text-white disabled:opacity-50"><Save size={17}/>{compraEmEdicao ? "Salvar alterações" : "Finalizar compra"}</button></div></div>
+          {compraItems.length === 0 ? <div className="rounded-lg border border-dashed border-amber-300 p-8 text-center text-sm font-bold text-slate-500">Nenhum produto na compra.</div> : renderTabelaItens("compra", compraItems)}
+          <div className="grid gap-3 xl:grid-cols-[1fr_340px]"><div className="space-y-2"><textarea rows={2} value={compraObservacao} onChange={(event) => setCompraObservacao(event.target.value)} placeholder="Nota fiscal, prazo ou observações..." className="w-full rounded-lg border border-amber-200 p-3 text-sm"/><div className="grid gap-2 sm:grid-cols-3"><label className="text-xs font-bold">{compraEmEdicao ? "Pago já registrado" : "Valor pago agora"}<span className="mt-1 flex gap-1"><input disabled={Boolean(compraEmEdicao)} inputMode="decimal" value={valorPago} onChange={(event) => setValorPago(event.target.value)} className="min-w-0 flex-1 rounded-lg border px-3 py-2 disabled:bg-slate-100"/>{!compraEmEdicao && formaPagamento !== "vale" && <button type="button" onClick={() => setValorPago(numeroBR(Math.round(totaisCompra.total * 100) / 100))} className="shrink-0 rounded-lg border border-amber-300 bg-white px-2 text-[10px] font-black uppercase text-amber-900">Pagar total</button>}</span></label><label className="text-xs font-bold">Forma / condição<select disabled={Boolean(compraEmEdicao)} value={formaPagamento} onChange={(event) => { const forma = event.target.value; setFormaPagamento(forma); if (forma === "vale" && !vencimento) setVencimento(emDias(30)); }} className="mt-1 w-full rounded-lg border px-3 py-2 disabled:bg-slate-100"><option value="pix">PIX</option><option value="dinheiro">Dinheiro</option><option value="boleto">Boleto</option><option value="transferencia">Transferência</option><option value="cartao">Cartão</option><option value="vale">Vale — pagar depois</option></select></label><label className="text-xs font-bold">Vencimento do saldo<input type="date" value={vencimento} onChange={(event) => setVencimento(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2"/></label></div></div><div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm"><div className="flex justify-between"><span>Subtotal</span><strong>{formatCurrency(totaisCompra.subtotal)}</strong></div><label className="flex items-center justify-between">Desconto<input value={compraDesconto} onChange={(event) => setCompraDesconto(event.target.value)} className="w-24 rounded border px-2 py-1 text-right"/></label><div className="flex justify-between border-t border-amber-200 pt-2 text-base"><strong>Total</strong><strong>{formatCurrency(totaisCompra.total)}</strong></div><button type="button" disabled={salvando} onClick={finalizarCompra} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-700 px-4 py-3 text-sm font-black text-white disabled:opacity-50"><Save size={17}/>{compraEmEdicao ? "Salvar alterações" : "Finalizar compra"}</button></div></div>
         </div></section>
       </div>}
 
@@ -569,7 +698,7 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
       {modo === "vales" && <div className="space-y-3">
         <section className="overflow-hidden rounded-xl border border-amber-200 bg-white">
           <div className="grid gap-2 border-b border-amber-200 bg-amber-50 p-3 md:grid-cols-[1fr_190px] md:items-end">
-            <div><h3 className="flex items-center gap-2 font-black text-amber-950"><HandCoins size={18}/> Vales de compras</h3><p className="text-xs font-bold text-amber-800/70">Contas a pagar e vales quitados deste fornecedor.</p></div>
+            <div><h3 className="flex items-center gap-2 font-black text-amber-950"><HandCoins size={18}/> Vales de compras</h3></div>
 
             <label className="text-[10px] font-black uppercase text-amber-900">Situação<select value={filtroStatusVales} onChange={(event) => { setFiltroStatusVales(event.target.value as "abertos" | "quitados" | "todos"); setValesPage(1); }} className="mt-1 min-h-10 w-full rounded-lg border border-amber-200 bg-white px-3 text-sm font-bold normal-case"><option value="abertos">Em aberto</option><option value="quitados">Quitados</option><option value="todos">Todos</option></select></label>
           </div>

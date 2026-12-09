@@ -73,6 +73,13 @@ async function main() {
     await req('PUT', '/seguranca/admin-pin', { pinAtual: 'SoDoGerente9', novoPin: '4321' }, 400);
     await req('PUT', '/seguranca/admin-pin', { pinAtual: 'SoDoGerente9', novoPin: 'Gerente2026' });
     await cliente(port)('POST', '/auth/login', { login: 'gerente', senha: 'Gerente2026' });
+    // 5b) Senha operacional só vale nas vendas; o resto exige a senha do gerente.
+    await req('POST', '/seguranca/verificar-pin', { pin: '4321', finalidade: 'alterar_preco', origem: 'venda' });
+    await req('POST', '/seguranca/verificar-pin', { pin: '4321', finalidade: 'alterar_preco', origem: 'cadastro_cliente' }, 403);
+    await req('POST', '/seguranca/verificar-pin', { pin: 'Gerente2026', finalidade: 'alterar_preco', origem: 'cadastro_cliente' });
+    await req('POST', '/seguranca/verificar-pin', { pin: '4321', finalidade: 'relatorio_cliente_custo_lucro' }, 403);
+    await req('POST', '/seguranca/verificar-pin', { pin: 'Gerente2026', finalidade: 'relatorio_cliente_custo_lucro' });
+    await req('POST', '/vales/inexistente/cancelar', { pin: '4321', motivo: 'teste' }, 403);
     // 6) Vendedor: a senha de operação não abre áreas do gerente.
     await req('POST', '/usuarios', { nome: 'Vendedor', login: 'vend1', senha: 'Vend1234' }, 201);
     const vendedor = cliente(port);

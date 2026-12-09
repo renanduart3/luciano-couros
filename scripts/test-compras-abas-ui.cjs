@@ -17,6 +17,11 @@ const orcamento = {
   validade: '2026-11-05', desconto: 0, total: 20,
   items: [{ produtoId: 'p1', produtoNome: produtos[0].nome, quantidade: 2, unidade: 'metro', custoEstimado: 10 }],
 };
+const orcamento2 = {
+  id: 'o2', numeroSequencial: 16, fornecedorId: 'f1', status: 'aberto', titulo: 'Reposição camurça', data: '2026-10-30',
+  validade: '2026-11-06', desconto: 0, total: 30,
+  items: [{ produtoId: 'p3', produtoNome: produtos[2].nome, quantidade: 3, unidade: 'metro', custoEstimado: 10 }],
+};
 const compras = fornecedores.map((fornecedor, indice) => ({
   id: `c${indice + 1}`, numeroSequencial: 81 + indice, fornecedorId: fornecedor.id, fornecedorNome: fornecedor.nome,
   data: '2026-10-29', total: 50, valorPago: 0, saldoRestante: 50, status: 'pendente', formaPagamento: 'vale', items: [],
@@ -50,7 +55,7 @@ async function main() {
       if (path === '/api/fornecedores/f1/produtos') data = [produtos[0], produtos[2]].map(produto => ({ ...produto, produtoId: produto.id, produtoNome: produto.nome }));
       if (path === '/api/fornecedores/f2/produtos') data = [{ ...produtos[1], produtoId: 'p2', produtoNome: produtos[1].nome }];
       if (path === '/api/produtos') data = produtos;
-      if (path === '/api/orcamentos-compra') data = [orcamento].filter(item => item.fornecedorId === id);
+      if (path === '/api/orcamentos-compra') data = [orcamento, orcamento2].filter(item => item.fornecedorId === id);
       if (path === '/api/compras') data = compras.filter(item => item.fornecedorId === id);
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) });
     });
@@ -66,8 +71,11 @@ async function main() {
     assert.equal(await nav.count(), 0);
     assert.equal(requests.filter(url => url.startsWith('/api/')).length, 1);
     await fornecedor.selectOption('f1');
-    await page.getByText('Editar orçamento #15', { exact: true }).waitFor();
-    assert.deepEqual(await nav.getByRole('button').allTextContents(), ['Orçamento', 'Compra', 'Histórico', 'Vales']);
+    await page.getByText('Reposição camurça', { exact: true }).waitFor();
+    assert.deepEqual(await nav.getByRole('button').allTextContents(), ['Orçamentos', 'Compra', 'Histórico', 'Vales']);
+    assert.equal(await page.getByRole('button', { name: 'Editar' }).count(), 2, 'os dois orçamentos abertos aparecem');
+    await page.getByRole('button', { name: 'Abrir orçamento #15' }).click();
+    await page.getByText('Orçamento #15', { exact: true }).waitFor();
     assert.equal(await page.getByLabel('Quantidade de Couro do primeiro').first().inputValue(), '2');
     assert.equal(await page.getByLabel('Quantidade de Camurça do primeiro').count(), 0);
     const busca = page.getByRole('searchbox', { name: 'Buscar produtos do fornecedor' });
@@ -77,12 +85,15 @@ async function main() {
     await page.getByRole('button', { name: /Camurça do primeiro/ }).waitFor();
     assert.ok(!requests.includes('/api/produtos'));
 
-    await page.getByRole('button', { name: 'Levar para conferência' }).click();
+    await page.getByRole('button', { name: 'Comprar', exact: true }).click();
     await page.getByRole('button', { name: 'Finalizar compra', exact: true }).waitFor();
     assert.equal(await page.getByLabel('Quantidade de Couro do primeiro').first().inputValue(), '2');
     assert.equal(await fornecedor.inputValue(), 'f1');
-    await nav.getByRole('button', { name: 'Orçamento', exact: true }).click();
-    await page.getByText('Editar orçamento #15', { exact: true }).waitFor();
+    await page.getByLabel('Carregar orçamento na compra').selectOption('o2');
+    assert.equal(await page.getByLabel('Quantidade de Camurça do primeiro').first().inputValue(), '3');
+    assert.equal(await page.getByLabel('Quantidade de Couro do primeiro').count(), 0);
+    await nav.getByRole('button', { name: 'Orçamentos', exact: true }).click();
+    await page.getByText('Orçamento #15', { exact: true }).waitFor();
 
     await nav.getByRole('button', { name: 'Histórico', exact: true }).click();
     await page.getByText('#81', { exact: true }).waitFor();
@@ -93,7 +104,9 @@ async function main() {
     assert.equal(await page.getByText('#82', { exact: true }).count(), 0);
 
     await fornecedor.selectOption('f2');
-    await page.getByText('Novo orçamento ao fornecedor', { exact: true }).waitFor();
+    await page.getByText('Nenhum orçamento aberto.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Novo orçamento' }).click();
+    await page.getByText('Novo orçamento', { exact: true }).waitFor();
     assert.equal(await page.getByLabel('Quantidade de Couro do primeiro').count(), 0);
     await busca.fill('segundo');
     await page.getByRole('button', { name: /Couro do segundo/ }).click();
@@ -103,7 +116,7 @@ async function main() {
     await page.getByText('Vale #82', { exact: true }).waitFor();
     assert.equal(await page.getByText('Vale #81', { exact: true }).count(), 0);
     assert.deepEqual(errors, []);
-    console.log('OK: seleção obrigatória, orçamento vigente, catálogo do fornecedor, transferência, histórico e vales isolados.');
+    console.log('OK: seleção obrigatória, vários orçamentos abertos, catálogo do fornecedor, transferência, histórico e vales isolados.');
   } finally {
     await browser.close();
   }

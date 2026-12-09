@@ -117,6 +117,14 @@ function validarSenhaGerente(senha: unknown): UsuarioAdministrador | null {
   return administrador && validarSenhaUsuario(administrador, senha) ? administrador : null;
 }
 
+// A senha operacional só vale no fluxo de vendas (preço na venda/orçamento, devolução, edição e
+// cancelamento de venda). Qualquer outra autorização exige a senha administrativa (do gerente).
+function validarSenhaAdministrativa(senha: unknown): UsuarioAdministrador | null {
+  return validarSenhaGerente(senha);
+}
+const ORIGENS_PRECO_VENDA = new Set(["venda", "orcamento"]);
+const FINALIDADES_SENHA_OPERACIONAL = new Set(["alterar_preco", "visualizar_analise_venda"]);
+
 function validarSenhaUsuario(usuario: UsuarioAdministrador | undefined, senha: unknown) {
   return conferirHash(senha, usuario?.pinHash, usuario?.pinSalt);
 }
@@ -1318,13 +1326,16 @@ app.get("/api/seguranca/status", (_req, res) => {
 app.post("/api/seguranca/verificar-pin", (req, res) => {
   try {
     const administrador = getUsuarioAdministrador();
-    if (!administrador?.operacaoHash) {
+    const finalidade = String(req.body?.finalidade || "");
+    const operacional = (!finalidade || FINALIDADES_SENHA_OPERACIONAL.has(finalidade))
+      && (finalidade !== "alterar_preco" || ORIGENS_PRECO_VENDA.has(String(req.body?.origem || "venda")));
+    if (operacional && !administrador?.operacaoHash) {
       return res.status(428).json({ error: "Configure primeiro a senha de operação em Configurações → Usuários e senha de operação." });
     }
 
-    const usuario = validarPinAdministrador(req.body?.pin);
+    const usuario = operacional ? validarPinAdministrador(req.body?.pin) : validarSenhaAdministrativa(req.body?.pin);
     if (!usuario) {
-      return res.status(403).json({ error: "Senha de operação inválida." });
+      return res.status(403).json({ error: operacional ? "Senha de operação inválida." : "Senha do gerente inválida." });
     }
 
     if (req.body?.finalidade === "visualizar_analise_venda") {
@@ -1945,12 +1956,12 @@ app.put("/api/clientes/:id/orcamento-padrao", (req, res) => {
     if (!cliente) return res.status(404).json({ error: "Cliente não encontrado." });
 
     const administrador = getUsuarioAdministrador();
-    if (!administrador?.operacaoHash) {
-      return res.status(428).json({ error: "Configure a senha de operação (Configurações → Usuários e senha de operação) antes de alterar a lista do cliente." });
+    if (!administrador?.pinHash) {
+      return res.status(428).json({ error: "Configure a senha do gerente (Configurações → Sistema) antes de alterar a lista do cliente." });
     }
-    const autorizador = validarPinAdministrador(req.body?.pin);
+    const autorizador = validarSenhaAdministrativa(req.body?.pin);
     if (!autorizador) {
-      return res.status(403).json({ error: "Senha de operação inválida. A lista não foi alterada." });
+      return res.status(403).json({ error: "Senha do gerente inválida. A lista não foi alterada." });
     }
     const itens = req.body?.items;
     if (!Array.isArray(itens)) {
@@ -2008,12 +2019,14 @@ app.put("/api/clientes/:clienteId/produtos/:produtoId/preco", (req, res) => {
       return res.status(400).json({ error: "Informe um preço personalizado válido." });
     }
     const administrador = getUsuarioAdministrador();
-    if (!administrador?.operacaoHash) {
+    // Na venda/orçamento vale a senha operacional; no cadastro do cliente e nos vales, a do gerente.
+    const operacional = ORIGENS_PRECO_VENDA.has(String(req.body?.origem || "cadastro_cliente"));
+    if (operacional && !administrador?.operacaoHash) {
       return res.status(428).json({ error: "Configure a senha de operação (Configurações → Usuários e senha de operação) antes de alterar preços." });
     }
-    const autorizador = validarPinAdministrador(req.body?.pin);
+    const autorizador = operacional ? validarPinAdministrador(req.body?.pin) : validarSenhaAdministrativa(req.body?.pin);
     if (!autorizador) {
-      return res.status(403).json({ error: "Senha de operação inválida. O preço não foi alterado." });
+      return res.status(403).json({ error: `${operacional ? "Senha de operação" : "Senha do gerente"} inválida. O preço não foi alterado.` });
     }
     const produto = queryOne<{ precoVendaPadrao: number }>(
       "SELECT precoVendaPadrao FROM produtos WHERE id = ? AND deletedAt IS NULL AND ativo = 1",
@@ -2047,12 +2060,12 @@ app.delete("/api/clientes/:clienteId/produtos/:produtoId", (req, res) => {
     const { clienteId, produtoId } = req.params;
     const fornecedorId = req.body?.fornecedorId ? String(req.body.fornecedorId) : null;
     const administrador = getUsuarioAdministrador();
-    if (!administrador?.operacaoHash) {
-      return res.status(428).json({ error: "Configure a senha de operação (Configurações → Usuários e senha de operação) antes de excluir preços de clientes." });
+    if (!administrador?.pinHash) {
+      return res.status(428).json({ error: "Configure a senha do gerente (Configurações → Sistema) antes de excluir preços de clientes." });
     }
-    const autorizador = validarPinAdministrador(req.body?.pin);
+    const autorizador = validarSenhaAdministrativa(req.body?.pin);
     if (!autorizador) {
-      return res.status(403).json({ error: "Senha de operação inválida. O preço não foi excluído." });
+      return res.status(403).json({ error: "Senha do gerente inválida. O preço não foi excluído." });
     }
     const resultado = runInTransaction(() => {
       const relacionamento = fornecedorId
@@ -2307,8 +2320,8 @@ app.post("/api/fornecedores/:id/produtos", (req, res) => {
 
 app.put("/api/fornecedores/:id/produtos/:produtoId", (req, res) => {
   try {
-    const autorizador = validarPinAdministrador(req.body?.pin);
-    if (!autorizador) return res.status(403).json({ error: "Senha de operação inválida." });
+    const autorizador = validarSenhaAdministrativa(req.body?.pin);
+    if (!autorizador) return res.status(403).json({ error: "Senha do gerente inválida." });
 
     const associacao = queryOne(
       `SELECT fornecedorId, produtoId FROM fornecedor_produtos
@@ -2679,8 +2692,8 @@ app.put("/api/produtos/:id", (req, res) => {
 
 app.delete("/api/produtos/:id", exigirGerente, (req, res) => {
   try {
-    const administrador = validarPinAdministrador(req.body?.pin);
-    if (!administrador) return res.status(403).json({ error: "Senha de operação inválida. O material não foi arquivado." });
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
+    if (!administrador) return res.status(403).json({ error: "Senha do gerente inválida. O material não foi arquivado." });
     const { id } = req.params;
     const produto = queryOne<any>("SELECT id, nome, codigo FROM produtos WHERE id = ? AND deletedAt IS NULL", [id]);
     if (!produto) return res.status(404).json({ error: "Material não encontrado ou já arquivado." });
@@ -3496,6 +3509,12 @@ app.post("/api/vendas", (req, res) => {
       ]);
       const exigeInstrumento = formasComInstrumento.has(String(formaPagamento || ""));
 
+      if (exigeInstrumento && formaPagamento === "cheque_emitente" && instrumentoRecebimento) {
+        // Cheque do próprio cliente: completa nome e CPF/CNPJ pelo cadastro quando vierem vazios.
+        const clienteEmitente = queryOne<{ nome: string; documento: string | null }>("SELECT nome, documento FROM clientes WHERE id = ?", [clienteId]);
+        if (!String(instrumentoRecebimento.cpfTitular || "").trim() && clienteEmitente?.documento) instrumentoRecebimento.cpfTitular = clienteEmitente.documento;
+        if (!String(instrumentoRecebimento.emitente || "").trim() && clienteEmitente?.nome) instrumentoRecebimento.emitente = clienteEmitente.nome;
+      }
       if (exigeInstrumento) {
         const emitente = String(instrumentoRecebimento?.emitente || "").trim();
         const numeroDocumento = String(instrumentoRecebimento?.numeroDocumento || "").trim();
@@ -4124,9 +4143,9 @@ for (const tipo of ['vales', 'ordens-cobranca'] as const) {
 app.put("/api/vales/:id", (req, res) => {
   try {
     exigirValeSemOrdemAberta(req.params.id);
-    const administrador = validarPinAdministrador(req.body?.pin);
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
     if (!administrador) {
-      return res.status(403).json({ error: "Senha de operação inválida. O vale não foi alterado." });
+      return res.status(403).json({ error: "Senha do gerente inválida. O vale não foi alterado." });
     }
     const { id } = req.params;
     const venda = queryOne<any>(
@@ -4181,8 +4200,8 @@ app.put("/api/vales/:id", (req, res) => {
 // Restaurar recupera a dívida; recebimentos estornados continuam no histórico.
 app.post("/api/vales/:id/restaurar", exigirGerente, (req, res) => {
   try {
-    const administrador = validarPinAdministrador(req.body?.pin);
-    if (!administrador) return res.status(403).json({ error: "Senha de operação inválida." });
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
+    if (!administrador) return res.status(403).json({ error: "Senha do gerente inválida." });
     const id = req.params.id;
     runInTransaction(() => {
       const venda = queryOne<any>("SELECT * FROM vendas WHERE id=? AND deletedAt IS NULL AND vencimento IS NOT NULL", [id]);
@@ -4202,9 +4221,9 @@ app.post("/api/vales/:id/restaurar", exigirGerente, (req, res) => {
 app.post("/api/vales/:id/cancelar", (req, res) => {
   try {
     exigirValeSemOrdemAberta(req.params.id);
-    const administrador = validarPinAdministrador(req.body?.pin);
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
     if (!administrador) {
-      return res.status(403).json({ error: "Senha de operação inválida. O vale não foi cancelado." });
+      return res.status(403).json({ error: "Senha do gerente inválida. O vale não foi cancelado." });
     }
     const { id } = req.params;
     runInTransaction(() => {
@@ -4487,13 +4506,14 @@ app.post("/api/orcamentos-compra", (req, res) => {
     const fornecedorId = String(req.body.fornecedorId || "");
     if (!dataFinanceiraValida(String(data || ""))) return res.status(400).json({ error: "Informe uma data válida." });
     const idInformado = req.body.id ? String(req.body.id) : null;
+    const titulo = String(req.body.titulo || "").trim().slice(0, 80) || null;
     const { id, criado } = runInTransaction(() => {
-      const atual = queryOne<{ id: string }>(
-        `SELECT id FROM orcamentos_compra WHERE fornecedorId = ? AND status = 'aberto' AND deletedAt IS NULL`,
-        [fornecedorId]
-      );
-      if (idInformado && atual?.id !== idInformado) {
-        throw erroHttp("O orçamento informado não está aberto para este fornecedor.", 409);
+      const atual = idInformado ? queryOne<{ id: string }>(
+        `SELECT id FROM orcamentos_compra WHERE id = ? AND fornecedorId = ? AND status = 'aberto' AND deletedAt IS NULL`,
+        [idInformado, fornecedorId]
+      ) : undefined;
+      if (idInformado && !atual) {
+        throw erroHttp("Este orçamento não está mais aberto. Reabra-o ou crie um novo.", 409);
       }
       const resolvidos = resolverItensCompraFornecedor(fornecedorId, req.body.items, "custoEstimado", atual?.id);
       const subtotal = arredondarCompra(resolvidos.reduce((soma, item) => soma + item.total, 0));
@@ -4502,16 +4522,16 @@ app.post("/api/orcamentos-compra", (req, res) => {
       const id = atual?.id || "orc_comp_" + crypto.randomUUID().replace(/-/g, "").substring(0, 16);
       if (atual) {
         execute(
-          `UPDATE orcamentos_compra SET data = ?, validade = ?, subtotal = ?, desconto = ?, total = ?, observacao = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?`,
-          [data, validade || null, subtotal, desconto, arredondarCompra(subtotal - desconto), observacao || null, id]
+          `UPDATE orcamentos_compra SET titulo = ?, data = ?, validade = ?, subtotal = ?, desconto = ?, total = ?, observacao = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?`,
+          [titulo, data, validade || null, subtotal, desconto, arredondarCompra(subtotal - desconto), observacao || null, id]
         );
         execute("DELETE FROM itens_orcamento_compra WHERE orcamentoCompraId = ?", [id]);
       } else {
         const numero = Number(queryOne<any>("SELECT COALESCE(MAX(numeroSequencial), 0) + 1 AS numero FROM orcamentos_compra")?.numero || 1);
         execute(
-          `INSERT INTO orcamentos_compra (id, numeroSequencial, fornecedorId, data, validade, subtotal, desconto, total, observacao)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [id, numero, fornecedorId, data, validade || null, subtotal, desconto, arredondarCompra(subtotal - desconto), observacao || null]
+          `INSERT INTO orcamentos_compra (id, numeroSequencial, fornecedorId, titulo, data, validade, subtotal, desconto, total, observacao)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [id, numero, fornecedorId, titulo, data, validade || null, subtotal, desconto, arredondarCompra(subtotal - desconto), observacao || null]
         );
       }
       for (const item of resolvidos) execute(
@@ -4531,6 +4551,24 @@ app.post("/api/orcamentos-compra/:id/cancelar", (req, res) => {
   try {
     const resultado = execute("UPDATE orcamentos_compra SET status = 'cancelado', updatedAt = CURRENT_TIMESTAMP WHERE id = ? AND status = 'aberto' AND deletedAt IS NULL", [req.params.id]);
     if (!resultado.changes) return res.status(404).json({ error: "Orçamento aberto não encontrado." });
+    res.json({ success: true });
+  } catch (error: any) { res.status(500).json({ error: error.message }); }
+});
+
+// Desfaz o cancelamento: o orçamento volta a ficar aberto para edição e compra.
+app.post("/api/orcamentos-compra/:id/reabrir", exigirGerente, (req, res) => {
+  try {
+    const resultado = execute("UPDATE orcamentos_compra SET status = 'aberto', compraId = NULL, updatedAt = CURRENT_TIMESTAMP WHERE id = ? AND status = 'cancelado' AND deletedAt IS NULL", [req.params.id]);
+    if (!resultado.changes) return res.status(404).json({ error: "Só é possível reabrir um orçamento cancelado." });
+    res.json(listarOrcamentosCompra("AND o.id = ?", [req.params.id])[0]);
+  } catch (error: any) { res.status(500).json({ error: error.message }); }
+});
+
+// Remove da lista um orçamento cancelado (exclusão lógica; o histórico fica no banco).
+app.delete("/api/orcamentos-compra/:id", (req, res) => {
+  try {
+    const resultado = execute("UPDATE orcamentos_compra SET deletedAt = CURRENT_TIMESTAMP, updatedAt = CURRENT_TIMESTAMP WHERE id = ? AND status = 'cancelado' AND deletedAt IS NULL", [req.params.id]);
+    if (!resultado.changes) return res.status(409).json({ error: "Cancele o orçamento antes de excluí-lo." });
     res.json({ success: true });
   } catch (error: any) { res.status(500).json({ error: error.message }); }
 });
@@ -4686,6 +4724,8 @@ app.post("/api/compras/:id/cancelar", (req, res) => {
       );
       execute("UPDATE compras SET deletedAt = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?", [nowStr, id]);
       execute("UPDATE pagamentos_compra SET deletedAt = ?, updatedAt = CURRENT_TIMESTAMP WHERE compraId = ? AND deletedAt IS NULL", [nowStr, id]);
+      // O orçamento que originou a compra volta a ficar aberto.
+      execute("UPDATE orcamentos_compra SET status = 'aberto', compraId = NULL, updatedAt = CURRENT_TIMESTAMP WHERE compraId = ? AND status = 'convertido' AND deletedAt IS NULL", [id]);
       for (const item of produtosAfetados) {
         recalcularCustoFornecedorProduto(compra.fornecedorId, item.produtoId);
         recalcularUltimoCustoProduto(item.produtoId);
@@ -5077,8 +5117,8 @@ app.post('/api/ordens-cobranca/:id/renegociar-saldo', exigirGerente, (req, res) 
   try {
     const formaPagamento = String(req.body?.formaPagamento || '').trim();
     if (formaPagamento && !FORMAS_PAGAMENTO_CLIENTE.has(formaPagamento)) throw erroHttp('Informe uma forma de pagamento válida.', 400);
-    const administrador = validarPinAdministrador(req.body?.pin);
-    if (!administrador) throw erroHttp('Senha de operação inválida.', 403);
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
+    if (!administrador) throw erroHttp('Senha do gerente inválida.', 403);
     runInTransaction(() => {
       const ordem = queryOne<any>("SELECT * FROM ordens_cobranca WHERE id = ? AND status = 'aberta' AND deletedAt IS NULL", [req.params.id]);
       if (!ordem || ordem.updatedAt !== req.body.updatedAt) throw erroHttp('A ordem mudou. Atualize antes de renegociar.', 409);
@@ -5196,7 +5236,7 @@ app.get("/api/ordens-cobranca/:id/cancelamento/previa", exigirGerente, (req, res
 
 app.post("/api/ordens-cobranca/:id/encerrar", exigirGerente, (req, res) => {
   try {
-    const administrador = validarPinAdministrador(req.body?.pin);
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
     if (!administrador) return res.status(403).json({ error: "PIN do administrador inválido." });
     if (!["cancelada", "renegociada"].includes(req.body?.status)) throw erroHttp("Informe um encerramento válido.", 400);
     const status = req.body.status;
@@ -5227,8 +5267,8 @@ app.post("/api/ordens-cobranca/:id/encerrar", exigirGerente, (req, res) => {
 
 app.post("/api/ordens-cobranca/:id/restaurar", exigirGerente, (req,res) => {
   try {
-    const administrador = validarPinAdministrador(req.body?.pin);
-    if (!administrador) throw erroHttp('Senha de operação inválida.',403);
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
+    if (!administrador) throw erroHttp('Senha do gerente inválida.',403);
     runInTransaction(() => {
       const ordem = queryOne<any>("SELECT * FROM ordens_cobranca WHERE id=? AND deletedAt IS NULL",[req.params.id]);
       if (!ordem || ordem.status !== 'cancelada') throw erroHttp('Somente ordens canceladas podem ser restauradas.',409);
@@ -5335,8 +5375,8 @@ function ajustarBonusFinalizacao(clienteId: string, atual: number, solicitado: u
 
 app.post("/api/ordens-cobranca/:id/finalizar", (req, res) => {
   try {
-    const administrador = validarPinAdministrador(req.body?.pin);
-    if (!administrador) throw erroHttp("Senha de operação inválida.", 403);
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
+    if (!administrador) throw erroHttp("Senha do gerente inválida.", 403);
     const destinoRestante = "novo_vale";
     let residual: ReturnType<typeof criarValeResidual> = null;
     runInTransaction(() => {
@@ -5384,8 +5424,8 @@ app.post("/api/ordens-cobranca/:id/finalizar", (req, res) => {
 app.post("/api/vendas/:id/finalizar", (req, res) => {
   try {
     exigirValeSemOrdemAberta(req.params.id);
-    const administrador = validarPinAdministrador(req.body?.pin);
-    if (!administrador) throw erroHttp("Senha de operação inválida.", 403);
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
+    if (!administrador) throw erroHttp("Senha do gerente inválida.", 403);
     const destinoRestante = "novo_vale";
     let residual: ReturnType<typeof criarValeResidual> = null;
     runInTransaction(() => {
@@ -5454,10 +5494,14 @@ app.get("/api/clientes/:id/titulos/ultimo", (req, res) => {
        ORDER BY createdAt DESC, id DESC LIMIT 1`,
       [req.params.id, tipo]
     );
-    res.json(ultimo || {
-      nomeTitular: ehTituloTerceiro(tipo) ? "" : cliente.nome,
-      documentoTitular: ehTituloTerceiro(tipo) ? "" : String(cliente.documento || ""),
-    });
+    // Cheque/duplicata do emitente: o titular é o próprio cliente, com o CPF/CNPJ do cadastro.
+    if (!ehTituloTerceiro(tipo)) {
+      return res.json({
+        nomeTitular: cliente.nome,
+        documentoTitular: String(cliente.documento || "").trim() || String(ultimo?.documentoTitular || ""),
+      });
+    }
+    res.json(ultimo || { nomeTitular: "", documentoTitular: "" });
   } catch (error: any) {
     res.status(error.statusCode || 500).json({ error: error.message });
   }
@@ -5537,8 +5581,8 @@ function registrarRecebimentoCliente(req: any, body = req.body, ordemValidadaNoL
     const { data, formaPagamento, observacao, alocacoes, parcelaOrdemId } = body;
     const ordemCobrancaId = String(body?.ordemCobrancaId || '').trim();
     const projecaoId = String(body?.projecaoId || '');
-    const gerenteProjecao = projecaoId ? validarPinAdministrador(body?.pin) : null;
-    if (projecaoId && !gerenteProjecao) throw erroHttp("Informe a senha de operação para registrar a previsão.", 403);
+    const gerenteProjecao = projecaoId ? validarSenhaAdministrativa(body?.pin) : null;
+    if (projecaoId && !gerenteProjecao) throw erroHttp("Informe a senha do gerente para registrar a previsão.", 403);
     if (ordemCobrancaId && parcelaOrdemId) throw erroHttp('Selecione a ordem ou a parcela, não ambas.', 400);
     const arredondar = (valor: unknown) => Math.round(Number(valor || 0) * 100) / 100;
 
@@ -6044,7 +6088,7 @@ function recusarTituloIndividual(tituloId: string, motivo: string, administrador
 
 app.put("/api/recebimento-titulos/:id/status", exigirGerente, (req, res) => {
   try {
-    const administrador = validarPinAdministrador(req.body?.pin);
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
     if (!administrador) return res.status(403).json({ error: "PIN do administrador inválido." });
     const status = String(req.body?.status || "");
     if (!["aguardando", "compensado", "recusado"].includes(status)) throw erroHttp("Situação do título inválida.", 400);
@@ -6185,7 +6229,7 @@ app.get("/api/recebimentos-cliente/:id/comprovante", (req, res) => {
 
 function atualizarRecebimentoCliente(req: Request, res: Response) {
   try {
-    const administrador = validarPinAdministrador(req.body?.pin);
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
     if (!administrador) return res.status(403).json({ error: "PIN do administrador inválido." });
     const recebimentoId = req.params.recebimentoId;
     let status = String(req.body?.status || "compensado");
@@ -6463,16 +6507,16 @@ app.post("/api/ordens-cobranca/:id/pagamentos/previa", exigirGerente, (req, res)
 });
 app.post("/api/ordens-cobranca/:id/pagamentos/acoes", exigirGerente, (req, res) => {
   try {
-    const gerente = validarPinAdministrador(req.body.pin);
-    if (!gerente) throw erroHttp("Senha de operação inválida.", 403);
+    const gerente = validarSenhaAdministrativa(req.body.pin);
+    if (!gerente) throw erroHttp("Senha do gerente inválida.", 403);
     acoesPagamentosOrdem.executar(req.params.id, req.body.acao, req.body.itens, req.body.revisao, gerente.id);
     res.json(listarOrdensCobranca("AND oc.id = ?", [req.params.id])[0]);
   } catch (error: any) { res.status(error.statusCode || 500).json({ error: error.message }); }
 });
 app.put("/api/ordens-cobranca/:id/projecoes/:projecaoId", exigirGerente, (req, res) => {
   try {
-    const gerente = validarPinAdministrador(req.body.pin);
-    if (!gerente) throw erroHttp("Senha de operação inválida.", 403);
+    const gerente = validarSenhaAdministrativa(req.body.pin);
+    if (!gerente) throw erroHttp("Senha do gerente inválida.", 403);
     runInTransaction(() => {
       const ordem = queryOne<any>("SELECT * FROM ordens_cobranca WHERE id = ? AND deletedAt IS NULL AND status IN ('aberta','quitada')", [req.params.id]);
       const p = queryOne<any>("SELECT * FROM ordem_pagamentos_projetados WHERE id = ? AND ordemId = ? AND estado = 'pendente'", [req.params.projecaoId, req.params.id]);
@@ -6505,8 +6549,8 @@ app.get("/api/reabertura-pagamentos/:tipo/:id", exigirGerente, (req, res) => {
 app.post("/api/reabertura-pagamentos/:tipo/:id", exigirGerente, (req, res) => {
   try {
     if (!["vale", "parcela", "recebimento"].includes(req.params.tipo)) throw erroHttp("Tipo de reabertura inválido.", 400);
-    const administrador = validarPinAdministrador(req.body?.pin);
-    if (!administrador) return res.status(403).json({ error: "Senha de operação inválida." });
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
+    if (!administrador) return res.status(403).json({ error: "Senha do gerente inválida." });
     if (req.params.tipo === "vale") exigirValeSemOrdemAberta(req.params.id);
     res.json(reabertura.executar(req.params.tipo as "vale" | "parcela" | "recebimento", req.params.id,
       String(req.body?.revisao || ""), administrador.id, String(req.body?.motivo || "").trim().slice(0, 300)));
@@ -6515,8 +6559,8 @@ app.post("/api/reabertura-pagamentos/:tipo/:id", exigirGerente, (req, res) => {
 
 app.post("/api/recebimentos-cliente/:id/cancelar", exigirGerente, (req, res) => {
   try {
-    const administrador = validarPinAdministrador(req.body?.pin);
-    if (!administrador) return res.status(403).json({ error: "Senha de operação inválida." });
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
+    if (!administrador) return res.status(403).json({ error: "Senha do gerente inválida." });
     const plano = reabertura.preparar("recebimento", req.params.id);
     res.json(reabertura.executar("recebimento", req.params.id, plano.revisao, administrador.id, String(req.body?.motivo || "").slice(0, 300)));
   } catch (error: any) {
@@ -6666,8 +6710,8 @@ app.get('/api/finalizacoes/:tipo/:id/reabertura', exigirGerente, (req, res) => {
 });
 app.post('/api/finalizacoes/:tipo/:id/reabertura', exigirGerente, (req, res) => {
   try {
-    const administrador = validarPinAdministrador(req.body?.pin);
-    if (!administrador) throw erroHttp('Senha de operação inválida.', 403);
+    const administrador = validarSenhaAdministrativa(req.body?.pin);
+    if (!administrador) throw erroHttp('Senha do gerente inválida.', 403);
     res.json(reaberturaFinalizacao.executar(req.params.tipo as 'ordem' | 'vale', req.params.id,
       String(req.body?.revisao || ''), administrador.id, String(req.body?.motivo || '').trim().slice(0, 300)));
   } catch (error: any) { res.status(error.statusCode || 500).json({ error: error.message }); }

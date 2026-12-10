@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 1.50.1 — 10/12/2026
+
+- ATUALIZAR SISTEMA mais confiável: encerra de verdade o servidor e o processo do WhatsApp antes de instalar, e não falha mais quando algum arquivo do projeto foi alterado na máquina.
+- Sem internet, a atualização avisa o erro em vez de terminar como se tivesse atualizado. Quando não há versão nova, mostra que o sistema continua na mesma versão.
+- Se a atualização falhar no meio, o sistema que já estava instalado é religado.
+- O erro aparece na própria janela do ATUALIZAR SISTEMA e fica salvo em .runtime\ultima-operacao.log.
+
 ## 1.50.0 — 10/12/2026
 
 - **Cobrança pelo Telegram:** em Configurações → Automação, quatro passos: salvar o token do bot, convidar cada vendedor (QR ou link; o vínculo aparece sozinho quando ele toca em Iniciar), definir os responsáveis dos clientes (com sugestão pelo vendedor da última venda) e ligar o envio automático.

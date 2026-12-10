@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 1.50.4 — 10/12/2026
+
+- Automação de cobrança: **Últimas mensagens** mostra uma linha por mensagem enviada, só as 10 mais recentes; a seta ao lado dos clientes mostra o texto. As antigas saem sozinhas e o banco não cresce com o tempo. Mensagens que precisam de conferência ficam na lista até serem resolvidas.
+- Computador desligado no meio de um envio: na volta, a mensagem aparece como "conferir" e o cliente volta a ser avisado no dia seguinte, sem ficar travado.
+- Base de demonstração: a rotina diária e o **Executar agora** também enviam, com a mensagem marcada como TESTE, para testar sem usar a base real.
+
 ## 1.50.3 — 10/12/2026
 
 - Criar ordem de cobrança: clique no título das colunas **Vale**, **Emissão** ou **Saldo** para ordenar a lista do maior para o menor; clicando de novo, inverte. A seta mostra a ordem em uso.

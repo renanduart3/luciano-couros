@@ -21,6 +21,7 @@ function Update-DataPaths {
 }
 $PidFile = Join-Path $RuntimeDir "server.pid"
 $OutputLog = Join-Path $RuntimeDir "server.log"
+$LastOperationLog = Join-Path $RuntimeDir "ultima-operacao.log"
 $ErrorLog = Join-Path $RuntimeDir "server-error.log"
 $SystemUrl = "http://localhost:3000"
 $HealthUrl = "http://127.0.0.1:3000"
@@ -57,7 +58,7 @@ function Get-SystemService {
     return Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 }
 
-function Wait-SystemHealth([int]$Attempts = 40) {
+function Wait-SystemHealth([int]$Attempts = 240) {
     for ($attempt = 0; $attempt -lt $Attempts; $attempt++) {
         Start-Sleep -Milliseconds 250
         try {
@@ -105,9 +106,26 @@ function Get-ProjectProcessOnPort {
     if ($null -eq $listener) { return $null }
     $processInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)" -ErrorAction SilentlyContinue
     if ($null -eq $processInfo -or $processInfo.Name -ne "node.exe") { return $null }
-    $escapedRoot = [regex]::Escape($ProjectRoot)
-    if ($processInfo.CommandLine -notmatch $escapedRoot -or $processInfo.CommandLine -notmatch '(server\.ts|dist[\\/]server\.cjs)') { return $null }
+    # O sistema e iniciado com "dist/server.cjs" relativo: a pasta do projeto nem sempre aparece na linha de comando.
+    if ($processInfo.CommandLine -notmatch '(server\.ts|dist[\\/]server\.cjs)') { return $null }
     return Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
+}
+
+function Stop-LeftoverProcesses {
+    # Processo do WhatsApp (filho do servidor) que ficou para tras segura arquivos de node_modules e dist.
+    $escapedRoot = [regex]::Escape($ProjectRoot)
+    Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue | Where-Object {
+        $_.CommandLine -and $_.CommandLine -match $escapedRoot -and $_.CommandLine -match '(whatsapp-worker\.mjs|whatsappWorker\.ts|dist[\\/]server\.cjs)'
+    } | ForEach-Object {
+        Write-Host "Encerrando processo restante do sistema ($($_.ProcessId))." -ForegroundColor Yellow
+        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    for ($attempt = 0; $attempt -lt 60; $attempt++) {
+        if ($null -eq (Get-ProjectProcessOnPort)) { return }
+        Start-Sleep -Milliseconds 250
+    }
+    $restante = Get-ProjectProcessOnPort
+    if ($null -ne $restante) { Stop-Process -Id $restante.Id -Force -ErrorAction SilentlyContinue }
 }
 
 function Stop-System {
@@ -121,6 +139,7 @@ function Stop-System {
         Write-Step "Parando o servico $ServiceDisplayName"
         Stop-Service -Name $ServiceName -Force
         (Get-Service -Name $ServiceName).WaitForStatus("Stopped", [TimeSpan]::FromSeconds(30))
+        Stop-LeftoverProcesses
         Write-Host "Sistema parado." -ForegroundColor Yellow
         return
     }
@@ -131,12 +150,14 @@ function Stop-System {
     }
     if ($null -eq $managedProcess) {
         Write-Host "O servidor gerenciado nao estava em execucao."
+        Stop-LeftoverProcesses
         return
     }
     Write-Step "Encerrando o servidor atual"
     Stop-Process -Id $managedProcess.Id -Force
     $managedProcess.WaitForExit()
     Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue
+    Stop-LeftoverProcesses
 }
 
 function Assert-PortAvailable {
@@ -258,8 +279,13 @@ function Apply-UpdatePackage {
 
         if ($hasCommit) {
             Write-Step "Baixando a versao mais recente"
-            & $gitCommand.Source -C $ProjectRoot pull --ff-only $RepositoryUrl main
-            if ($LASTEXITCODE -eq 0) { return }
+            # "pull" falhava quando o npm reescrevia o package-lock.json ou depois de uma atualizacao pelo zip.
+            # Bancos, .env e configuracoes locais sao ignorados pelo Git e nao sao tocados.
+            & $gitCommand.Source -C $ProjectRoot fetch $RepositoryUrl main
+            if ($LASTEXITCODE -eq 0) {
+                & $gitCommand.Source -C $ProjectRoot reset --hard FETCH_HEAD
+                if ($LASTEXITCODE -eq 0) { return }
+            }
             Write-Host "Atualizacao pelo Git indisponivel; tentando o pacote da branch main." -ForegroundColor Yellow
         }
 
@@ -268,9 +294,7 @@ function Apply-UpdatePackage {
             Invoke-WebRequest -Uri $RepositoryArchiveUrl -OutFile $zipFile -UseBasicParsing
         } catch {
             Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
-            Write-Host "Nao foi possivel baixar $RepositoryUrl." -ForegroundColor Yellow
-            Write-Host "Continuando com os arquivos locais desta instalacao." -ForegroundColor Yellow
-            return
+            throw "Nao foi possivel baixar a versao nova. Confira a internet desta maquina e tente novamente."
         }
     }
 
@@ -319,7 +343,14 @@ function Build-System {
 
     Write-Step "Instalando as dependencias"
     & $npmCommand.Source install --no-audit --no-fund
-    if ($LASTEXITCODE -ne 0) { throw "Falha na instalacao das dependencias." }
+    if ($LASTEXITCODE -ne 0) {
+        # Antivirus ou um processo que acabou de fechar podem segurar arquivos por alguns segundos.
+        Write-Host "Nova tentativa em 10 segundos..." -ForegroundColor Yellow
+        Start-Sleep -Seconds 10
+        Stop-LeftoverProcesses
+        & $npmCommand.Source install --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { throw "Falha na instalacao das dependencias." }
+    }
     Write-Step "Compilando a nova versao"
     & $npmCommand.Source run build
     if ($LASTEXITCODE -ne 0) { throw "Falha na compilacao do sistema." }
@@ -450,19 +481,35 @@ function Update-System {
     $previousVersion = Get-SystemVersion
     Write-Host "Versao instalada: v$previousVersion" -ForegroundColor Gray
     Stop-System
-    Backup-Databases
-    Apply-UpdatePackage
-    Build-System
+    try {
+        Backup-Databases
+        Apply-UpdatePackage
+        Build-System
+    } catch {
+        $updateError = $_
+        # Nao deixa a loja sem sistema: volta a versao que estava compilada, se ainda existir.
+        if (Test-Path -LiteralPath (Join-Path $ProjectRoot "dist\server.cjs")) {
+            Write-Host "Atualizacao falhou; reiniciando o sistema que ja estava instalado." -ForegroundColor Yellow
+            try { Start-System } catch { Write-Host "Tambem nao foi possivel reiniciar: $($_.Exception.Message)" -ForegroundColor Red }
+        }
+        throw $updateError
+    }
     Install-TrayShortcut
     $newVersion = Get-SystemVersion
     Start-System
     Register-UpdateHistory -PreviousVersion $previousVersion -NewVersion $newVersion
-    Write-Host "Sistema atualizado: v$previousVersion -> v$newVersion" -ForegroundColor Green
+    if ($newVersion -eq $previousVersion) {
+        Write-Host "Nenhuma versao nova no GitHub: o sistema continua na v$newVersion." -ForegroundColor Yellow
+    } else {
+        Write-Host "Sistema atualizado: v$previousVersion -> v$newVersion" -ForegroundColor Green
+    }
 }
 
 try {
     Set-Location -LiteralPath $ProjectRoot
     New-Item -ItemType Directory -Path $RuntimeDir -Force | Out-Null
+    # A janela de administrador fecha ao terminar; o registro permite mostrar o erro na janela original.
+    try { Start-Transcript -LiteralPath $LastOperationLog -Force | Out-Null } catch { }
     if ($Action -notin @("Stop", "Uninstall", "Status")) { Update-DataPaths }
     switch ($Action) {
         "MigrateData" { Migrate-SystemData }
@@ -480,4 +527,6 @@ try {
     Write-Host "`nERRO: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Consulte os logs em: $RuntimeDir" -ForegroundColor Yellow
     exit 1
+} finally {
+    try { Stop-Transcript | Out-Null } catch { }
 }

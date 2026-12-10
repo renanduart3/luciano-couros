@@ -17,6 +17,14 @@ try {
     exit 1
 }
 
+# A janela de administrador ja fechou: mostra aqui o que aconteceu nela.
+$lastLog = Join-Path (Split-Path -Parent $PSScriptRoot) ".runtime\ultima-operacao.log"
+if ($process.ExitCode -ne 0 -and (Test-Path -LiteralPath $lastLog)) {
+    Write-Host ""
+    Write-Host "Ultimas mensagens da operacao:" -ForegroundColor Yellow
+    Get-Content -LiteralPath $lastLog -Tail 40 | Where-Object { $_ -notmatch '^\*{10,}' } | ForEach-Object { Write-Host $_ }
+}
+
 if ($process.ExitCode -eq 0 -and $Action -in @("Install", "Update", "Start", "Restart")) {
     $trayLauncher = Join-Path $PSScriptRoot "AbrirControle.ps1"
     & $trayLauncher

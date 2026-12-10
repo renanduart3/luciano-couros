@@ -28,4 +28,10 @@ const result = demonstrativoSaldoCliente(cliente, [
 assert.equal(result.quantidadeVales, 2);
 assert.match(result.linhas[0].descricao, /Vale #1/);
 assert.equal(result.totais.saldo, 20.02);
+assert.deepEqual(result.credito, { bonus: 0, aPagar: 20.02, bonusRestante: 0 });
+const vales2 = [vale(1), vale(2)];
+assert.deepEqual(demonstrativoSaldoCliente(cliente, vales2, 5.01).credito, { bonus: 5.01, aPagar: 15.01, bonusRestante: 0 });
+assert.deepEqual(demonstrativoSaldoCliente(cliente, vales2, 36.31).credito, { bonus: 36.31, aPagar: 0, bonusRestante: 16.29 });
+assert.equal(demonstrativoSaldoCliente(cliente, vales2, 36.31).totais.saldo, 20.02);
+console.log('OK: bônus disponível, a pagar após bônus e bônus restante no demonstrativo');
 console.log('OK: demonstrativo com 0, 1, 15, 16 e 40 vales; centavos, ordenação e exclusão de cancelados/quitados/outro cliente');

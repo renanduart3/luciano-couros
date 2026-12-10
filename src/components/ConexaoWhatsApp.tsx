@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { handleResponse } from "../lib/api";
+import { botaoSecundario } from "./automacaoUi";
+import { InfoTip } from "./InfoTip";
 
 type Situacao = {
   estado: "desconectado" | "conectando" | "qr" | "conectado" | "reiniciando";
@@ -16,13 +18,13 @@ const rotulos: Record<Situacao["estado"], string> = {
   reiniciando: "Reiniciando…",
 };
 const cores: Record<Situacao["estado"], string> = {
-  desconectado: "bg-red-100 text-red-900",
-  conectando: "bg-amber-100 text-amber-900",
-  qr: "bg-amber-100 text-amber-900",
-  conectado: "bg-emerald-100 text-emerald-900",
-  reiniciando: "bg-amber-100 text-amber-900",
+  desconectado: "bg-red-100 text-red-800",
+  conectando: "bg-amber-100 text-amber-800",
+  qr: "bg-amber-100 text-amber-800",
+  conectado: "bg-emerald-100 text-emerald-800",
+  reiniciando: "bg-amber-100 text-amber-800",
 };
-const botao = "rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal disabled:opacity-50";
+const botao = botaoSecundario;
 const chamar = (rota = "", method = "GET") =>
   fetch("/api/automacao/whatsapp" + rota, { method }).then((r) => handleResponse<Situacao>(r));
 
@@ -61,20 +63,17 @@ export function ConexaoWhatsApp() {
   }
 
   return (
-    <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+    <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h4 className="font-medium">Conexão do WhatsApp</h4>
+        <h4 className="text-sm font-bold text-slate-900">Conexão do WhatsApp</h4>
+        <InfoTip texto="Use um chip só para os avisos. O sistema reconecta sozinho após quedas. Se ficar fora por mais de 30 minutos, o administrador recebe um alerta pelo Telegram." />
         {situacao && (
-          <span className={`rounded-full px-2 py-0.5 text-xs ${cores[situacao.estado]}`}>
+          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${cores[situacao.estado]}`}>
             {rotulos[situacao.estado]}
             {situacao.numero && ` · +${situacao.numero}`}
           </span>
         )}
       </div>
-      <p className="text-sm text-slate-600">
-        Use um número só para os avisos. O sistema reconecta sozinho após quedas de rede. Se ficar fora por mais de
-        30 minutos, o administrador recebe um aviso pelo Telegram.
-      </p>
       {situacao?.erro && <p className="text-sm text-amber-900">{situacao.erro}</p>}
       {situacao?.estado === "qr" && situacao.qr && (
         <div className="space-y-1">

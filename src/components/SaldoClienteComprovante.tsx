@@ -12,7 +12,7 @@ export function SaldoClienteComprovante({ dados }: { dados: ReturnType<typeof de
     api.getConfig().then(c => { if (ativo) setConfig(c); }).catch(() => undefined);
     return () => { ativo = false; };
   }, []);
-  const { cliente, linhas, totais } = dados;
+  const { cliente, linhas, totais, credito } = dados;
   const vazias = Math.max(0, 15 - Math.max(1, linhas.length));
   const via = (numero: number) => <section className="receipt-copy">
     <header className="receipt-header">
@@ -38,9 +38,11 @@ export function SaldoClienteComprovante({ dados }: { dados: ReturnType<typeof de
         {Array.from({ length: vazias }, (_, i) => <tr key={i} aria-hidden="true"><td>&nbsp;</td><td/><td/><td/></tr>)}
       </tbody>
     </table>
-    <div className="receipt-payment-line"><span style={{ gridColumn: "1 / -1" }}>Somente vales com saldo pendente. Demonstrativo de cobrança, não comprova pagamento.</span></div>
+    <div className="receipt-payment-line"><span style={{ gridColumn: "1 / -1" }}>{credito.bonus > 0.005
+      ? <>Bônus disponível <b>{formatCurrency(credito.bonus)}</b> · a pagar após o bônus <b>{formatCurrency(credito.aPagar)}</b>{credito.bonusRestante > 0.005 && <> · bônus restante <b>{formatCurrency(credito.bonusRestante)}</b></>}</>
+      : "Somente vales com saldo pendente. Demonstrativo de cobrança, não comprova pagamento."}</span></div>
     <footer className="receipt-footer">
-      <div className="receipt-counts"><span>VALES: <b>{dados.quantidadeVales}</b></span><span>TOTAL: <b>{formatCurrency(totais.totalVale)}</b></span><span>PAGO: <b>{formatCurrency(totais.totalPago)}</b></span></div>
+      <div className="receipt-counts"><span>VALES: <b>{dados.quantidadeVales}</b></span><span>TOTAL: <b>{formatCurrency(totais.totalVale)}</b></span><span>PAGO: <b>{formatCurrency(totais.totalPago)}</b></span>{credito.bonus > 0.005 && <span>BÔNUS: <b>{formatCurrency(credito.bonus)}</b></span>}</div>
       <div className="receipt-total"><span>SALDO DEVEDOR</span><strong>{formatCurrency(totais.saldo)}</strong></div>
     </footer>
   </section>;

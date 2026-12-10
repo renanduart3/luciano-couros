@@ -37,44 +37,20 @@ try {
     const page = await browser.newPage();
     const url = "http://127.0.0.1:" + (http.address() as AddressInfo).port;
     await page.goto(url);
-    const cadastrados = page.getByRole("combobox",{name:/Contato cadastrado/});
-    const disponiveis = page.getByLabel("Pessoa para adicionar");
-    const whats = page.getByLabel("WhatsApp com DDI e DDD");
-    const telegram = page.getByLabel("ID do chat privado no Telegram");
-    const clicar = (name:string) => page.getByRole("button",{name,exact:true}).click();
-    async function salvar() {
-      await clicar("Salvar configurações");
-      await page.getByText("Configurações salvas.",{exact:true}).waitFor();
-    }
-    await disponiveis.selectOption("vendedor-ui");
-    await clicar("Adicionar contato");
-    assert.equal(await cadastrados.inputValue(),"vendedor-ui");
-    assert.ok(await whats.isDisabled());
-    await clicar("Editar contato");
-    await whats.fill("5511999999876");
-    await telegram.fill("43210");
-    await cadastrados.selectOption("usuario_admin");
-    assert.equal(await whats.inputValue(),"");
-    assert.ok(await telegram.isDisabled());
-    await cadastrados.selectOption("vendedor-ui");
-    assert.equal(await telegram.inputValue(),"43210");
-    await salvar();
+    page.on("dialog", d => d.accept());
+    const chat = page.getByLabel("Chat do Telegram de Vendedor do teste");
+    // Todos os usuários ativos aparecem; o chat só existe depois do convite e não é editável.
+    await page.getByText("Vendedor do teste", { exact: true }).waitFor();
+    assert.equal(await chat.count(), 0);
+    assert.equal(await page.getByRole("textbox", { name: /Chat do Telegram/ }).count(), 0);
+    assert.equal(await page.getByLabel(/WhatsApp/).count(), 0);
+    execute("INSERT OR REPLACE INTO automacao_destinos VALUES('vendedor-ui','','43210')");
     await page.reload();
-    await cadastrados.selectOption("vendedor-ui");
-    assert.equal(await whats.inputValue(),"5511999999876");
-    await clicar("Editar contato");
-    await telegram.fill("54321");
-    await salvar();
-    assert.ok(await telegram.isDisabled());
-    await clicar("Remover contato");
-    await salvar();
-    await page.reload();
-    await cadastrados.waitFor();
-    assert.equal(await cadastrados.locator('option[value="vendedor-ui"]').count(),0);
-    await disponiveis.selectOption("vendedor-ui");
-    await clicar("Adicionar contato");
-    assert.equal(await telegram.inputValue(),"54321");
-    assert.equal(await whats.inputValue(),"5511999999876");
-    console.log("OK: inclusão, seleção, edição, troca de contato, persistência, remoção e reinclusão no navegador.");
+    assert.match(await chat.textContent() ?? "", /43210/);
+    await page.getByText("1 de 2 vinculados").waitFor();
+    await page.getByRole("button", { name: "Desvincular", exact: true }).click();
+    await chat.waitFor({ state: "detached" });
+    await page.getByText("0 de 2 vinculados").waitFor();
+    console.log("OK: todos os usuários listados, sem WhatsApp, chat só leitura e desvincular com confirmação no navegador.");
   } finally {await browser.close();}
 } finally { http.close(); }

@@ -1,4 +1,6 @@
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import QRCode from "qrcode";
 import { Router } from "express";
 import { z } from "zod";
 import { db, execute, isMockModeEnabled, queryAll, queryOne, runInTransaction } from "./db.js";
@@ -12,9 +14,16 @@ import {
   type PainelAutomacao,
   type Regras,
 } from "../src/lib/regrasAutomacao.js";
-import { enviarArquivo, enviarTextoTelegram, FalhaCanal, relatorioPdf } from "./canaisAutomacao.js";
+import {
+  enviarArquivo, enviarTextoTelegram, FalhaCanal, formatoTokenTelegram, gravarTokenTelegram, identificarBot,
+  lerMensagensBot, nomeBotSalvo, origemTokenTelegram, relatorioPdf, removerTokenTelegram, tokenTelegram,
+} from "./canaisAutomacao.js";
+import {
+  linhasAviso, mensagemVendedor, motivosAviso, selecionarAvisos,
+  type AvisoCliente, type ContaCliente, type OrdemAberta, type ParcelaAberta, type TituloAberto,
+} from "./avisosCobranca.js";
 import { whatsapp } from "./whatsapp.js";
-import type { Canal } from "../src/lib/regrasAutomacao.js";
+import type { Canal, ResumoPrevia, TelegramSituacao } from "../src/lib/regrasAutomacao.js";
 
 // ~7,5 MB de PNG; o parser JSON da rota aceita 12 MB.
 const MAX_IMAGEM_BASE64 = 10_000_000;
@@ -51,13 +60,13 @@ function vendedores(usuarios = usuariosAtivos()) {
   const selecionados = new Set(anteriores.map(p => p.id));
   return usuarios.filter(p => p.id === administrador(usuarios) || p.waha || p.telegram || selecionados.has(p.id));
 }
+// Responsáveis pelo cliente: qualquer administrador ou vendedor ativo. Sem ninguém, o cliente não recebe avisos.
+const responsaveis = (clienteId: string) => listaCliente(clienteId) ?? [];
 function ficha(id: string) {
-  const pessoas = vendedores();
-  const lista = listaCliente(id);
+  const pessoas = usuariosAtivos();
   return {
     central: central(), excecoes: excecoes(id), vendedores: pessoas,
-    destinatarios: lista === null ? null : lista.filter(id => pessoas.some(p => p.id === id)),
-    administradorPadrao: administrador(pessoas),
+    destinatarios: responsaveis(id).filter(id => pessoas.some(p => p.id === id)),
   };
 }
 function painel(): PainelAutomacao {
@@ -66,61 +75,82 @@ function painel(): PainelAutomacao {
     central: central(),
     vendedores: vendedores(usuarios),
     usuariosDisponiveis: usuarios,
-    historico: queryAll(`SELECT e.id,e.dia,c.nome cliente,u.nome vendedor,e.canal,e.estado,e.detalhe
+    demonstracao: isMockModeEnabled(),
+    historico: queryAll(`SELECT e.id,e.dia,c.nome cliente,u.nome vendedor,e.canal,e.estado,e.detalhe,e.resumo
     FROM automacao_envios e LEFT JOIN clientes c ON c.id=e.clienteId LEFT JOIN usuarios u ON u.id=e.vendedorId
     ORDER BY e.id DESC LIMIT 100`),
   };
 }
 
-interface Linha {
-  clienteId: string;
-  cliente: string;
-  vale: number;
-  parcela: number;
-  vencimento: string;
-  saldo: number;
-}
-function parcelas(dia: string) {
-  return queryAll<Linha>(
+// Todas as parcelas em aberto: as vencidas, as a vencer e o saldo total entram nas regras.
+function parcelas() {
+  return queryAll<ParcelaAberta>(
     `SELECT c.id clienteId,c.nome cliente,v.numeroSequencial vale,
     p.numero parcela,p.vencimento,p.saldo FROM vale_parcelas p JOIN vendas v ON v.id=p.vendaId
     JOIN clientes c ON c.id=v.clienteId
     WHERE c.ativo=1 AND c.deletedAt IS NULL AND v.deletedAt IS NULL AND v.status<>'cancelada'
     AND v.finalizadoAt IS NULL AND p.deletedAt IS NULL AND p.status='pendente' AND p.saldo>0.005
-    AND p.vencimento<? AND NOT EXISTS(SELECT 1 FROM ordem_cobranca_vales o WHERE o.vendaId=v.id AND o.ativo=1)
+    AND NOT EXISTS(SELECT 1 FROM ordem_cobranca_vales o WHERE o.vendaId=v.id AND o.ativo=1)
     ORDER BY c.nome,v.numeroSequencial,p.numero`,
-    [dia],
   );
 }
-const diasEntre = (inicio: string, fim: string) => (Date.parse(fim) - Date.parse(inicio)) / 86400000;
-export function agruparPendencias(
-  linhas: Linha[],
-  dia: string,
-  padrao: Regras,
-  individuais: (id: string) => Partial<Regras>,
-) {
-  const grupos = new Map<string, { itens: Linha[]; regras: Regras; centavos: number }>();
-  const porCliente = new Map<string, Regras>();
-  for (const linha of linhas) {
-    const regras = porCliente.get(linha.clienteId) || { ...padrao, ...individuais(linha.clienteId) };
-    porCliente.set(linha.clienteId, regras);
-    if (!(diasEntre(linha.vencimento, dia) > regras.atraso)) continue;
-    const chave = linha.clienteId;
-    const grupo = grupos.get(chave) || { itens: [], regras, centavos: 0 };
-    grupo.itens.push(linha);
-    grupo.centavos += Math.round(linha.saldo * 100);
-    grupos.set(chave, grupo);
-  }
-  return [...grupos.values()].filter((g) => g.centavos >= Math.round(g.regras.minimo * 100));
+// Cheques e duplicatas recebidos que ainda aguardam compensação.
+function titulosAbertos() {
+  return queryAll<TituloAberto>(
+    `SELECT c.id clienteId,c.nome cliente,t.tipo,t.numeroDocumento numero,t.vencimento,t.valor
+    FROM recebimento_titulos t JOIN recebimentos_cliente r ON r.id=t.recebimentoId
+    JOIN clientes c ON c.id=t.clienteId
+    WHERE t.deletedAt IS NULL AND t.status='aguardando' AND r.deletedAt IS NULL AND r.status='ativo'
+    AND c.ativo=1 AND c.deletedAt IS NULL ORDER BY t.vencimento,t.numeroDocumento`,
+  );
 }
-function entregasPrevistas(dia: string, cfg: Central) {
-  const pessoas = vendedores();
-  const ativos = new Map(pessoas.map(p => [p.id, p]));
-  const padrao = administrador(pessoas);
-  return agruparPendencias(parcelas(dia), dia, cfg.regras, excecoes).flatMap(grupo => {
-    const ids = listaCliente(grupo.itens[0].clienteId) ?? (padrao ? [padrao] : []);
-    return ids.filter(id => ativos.has(id)).map(id => ({grupo, pessoa: ativos.get(id)!}));
-  });
+// Mesmos cálculos da ficha do cliente: "Pendente" = saldo dos vales pendentes; bônus = créditos - débitos.
+function contasClientes() {
+  const contas = new Map<string, ContaCliente>();
+  const conta = (id: string) => {
+    let c = contas.get(id);
+    if (!c) contas.set(id, (c = { devedor: 0, bonus: 0 }));
+    return c;
+  };
+  for (const r of queryAll<{ clienteId: string; total: number }>(
+    "SELECT clienteId, COALESCE(SUM(saldoRestante),0) total FROM vendas WHERE status='pendente' AND deletedAt IS NULL GROUP BY clienteId",
+  )) conta(r.clienteId).devedor = Number(r.total);
+  for (const r of queryAll<{ clienteId: string; total: number }>(
+    `SELECT clienteId, COALESCE(SUM(CASE WHEN tipo='credito' THEN valor ELSE -valor END),0) total
+    FROM cliente_bonus_movimentos WHERE deletedAt IS NULL GROUP BY clienteId`,
+  )) conta(r.clienteId).bonus = Number(r.total);
+  return contas;
+}
+// Ordens com vales em aberto. O saldo é o dos vales (o mesmo que entra no "Pendente" da ficha).
+function ordensAbertas() {
+  return queryAll<OrdemAberta>(
+    `SELECT c.id clienteId, c.nome cliente, o.numeroSequencial numero, SUM(v.saldoRestante) saldo,
+      (SELECT MIN(p.vencimento) FROM ordem_cobranca_parcelas p
+        WHERE p.ordemId=o.id AND p.deletedAt IS NULL AND p.status='pendente' AND p.saldo>0.005) vencimento
+    FROM ordem_cobranca_vales ov JOIN vendas v ON v.id=ov.vendaId JOIN ordens_cobranca o ON o.id=ov.ordemId
+    JOIN clientes c ON c.id=v.clienteId
+    WHERE ov.ativo=1 AND v.status='pendente' AND v.deletedAt IS NULL AND v.finalizadoAt IS NULL
+    AND c.ativo=1 AND c.deletedAt IS NULL
+    GROUP BY c.id, o.id HAVING SUM(v.saldoRestante) > 0.005 ORDER BY o.numeroSequencial`,
+  );
+}
+type Lote = { pessoa: Destinatario; avisos: AvisoCliente[] };
+/** Agrupa os avisos do dia por destinatário (vendedor responsável ou administrador padrão). */
+function lotesPrevistos(dia: string, cfg: Central): Lote[] {
+  const ativos = new Map(usuariosAtivos().map(p => [p.id, p]));
+  const lotes = new Map<string, Lote>();
+  const contas = contasClientes();
+  for (const aviso of selecionarAvisos(parcelas(), titulosAbertos(), dia, cfg.regras, excecoes, id => contas.get(id), ordensAbertas())) {
+    const ids = responsaveis(aviso.clienteId);
+    for (const id of new Set(ids)) {
+      const pessoa = ativos.get(id);
+      if (!pessoa) continue;
+      const lote = lotes.get(id) ?? { pessoa, avisos: [] };
+      lote.avisos.push(aviso);
+      lotes.set(id, lote);
+    }
+  }
+  return [...lotes.values()];
 }
 function relogio() {
   const agora = new Date();
@@ -134,7 +164,7 @@ function situacao(cliente: string, vendedor: string, dia: string, intervalo: num
   );
 }
 const moeda = (valor: number) => valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const canalOnline = (canal: Canal) => canal === "telegram" || whatsapp.conectado();
+const canalOnline = (canal: Canal) => (canal === "telegram" ? !!tokenTelegram() : whatsapp.conectado());
 function canalDisponivel(cfg: Central, pessoa: Destinatario): Canal | undefined {
   const outro: Canal = cfg.canal === "waha" ? "telegram" : "waha";
   const ordem = cfg.reserva ? [cfg.canal, outro] : [cfg.canal];
@@ -156,53 +186,86 @@ async function alertarQuedaWhatsApp(cfg: Central) {
     ).catch(() => undefined);
 }
 let trabalhando = false;
-export async function executarAutomacao() {
+/** Telegram recebe texto; WhatsApp recebe o mesmo conteúdo em PDF. */
+async function enviarResumo(canal: Canal, destino: string, mensagem: string, clientes: number) {
+  if (canal === "telegram") return enviarTextoTelegram(destino, mensagem);
+  const arquivo = await relatorioPdf("Avisos de cobrança", mensagem.split("\n"));
+  await enviarArquivo(canal, destino, `Avisos de cobrança de hoje: ${clientes} ${clientes === 1 ? "cliente" : "clientes"}.`, arquivo);
+}
+function auditar(acao: string, detalhes: Record<string, unknown>) {
+  execute("INSERT INTO auditoria (id, usuarioId, acao, entidade, entidadeId, detalhes) VALUES (?,NULL,?,'automacao',NULL,?)", [
+    "aud_" + randomBytes(8).toString("hex"), acao, JSON.stringify(detalhes),
+  ]);
+}
+async function situacaoTelegram(): Promise<TelegramSituacao> {
+  const origem = origemTokenTelegram();
+  if (!origem) return { configurado: false, origem };
+  const bot = nomeBotSalvo();
+  if (bot) return { configurado: true, origem, bot };
+  try {
+    return { configurado: true, origem, bot: await identificarBot() };
+  } catch (e) {
+    return { configurado: true, origem, erro: e instanceof FalhaCanal ? e.message : "Falha ao consultar o bot." };
+  }
+}
+/** Clientes com saldo na ficha e quem cuida deles; sugere o vendedor da venda mais recente. */
+function situacaoResponsaveis() {
+  const ativos = new Map(usuariosAtivos().map(p => [p.id, p]));
+  const clientes = queryAll<{ clienteId: string; cliente: string; saldo: number; ultimoVendedor: string | null }>(
+    `SELECT c.id clienteId, c.nome cliente, SUM(v.saldoRestante) saldo,
+      (SELECT u.vendedorId FROM vendas u WHERE u.clienteId=c.id AND u.deletedAt IS NULL AND u.vendedorId IS NOT NULL
+        ORDER BY u.data DESC, u.numeroSequencial DESC LIMIT 1) ultimoVendedor
+    FROM vendas v JOIN clientes c ON c.id=v.clienteId
+    WHERE v.status='pendente' AND v.deletedAt IS NULL AND c.ativo=1 AND c.deletedAt IS NULL
+    GROUP BY c.id HAVING SUM(v.saldoRestante) > 0.005 ORDER BY c.nome`,
+  );
+  const semResponsavel = clientes
+    .filter(c => !responsaveis(c.clienteId).some(id => ativos.has(id)))
+    .map(c => {
+      const vendedor = c.ultimoVendedor ? ativos.get(c.ultimoVendedor) : undefined;
+      return { clienteId: c.clienteId, cliente: c.cliente, saldo: Number(c.saldo), sugerido: vendedor ? { id: vendedor.id, nome: vendedor.nome } : undefined };
+    });
+  return { comSaldo: clientes.length, semResponsavel };
+}
+export async function executarAutomacao({ ignorarHorario = false } = {}) {
   if (trabalhando || isMockModeEnabled()) return;
   trabalhando = true;
   try {
     const cfg = central();
     const { dia, hora } = relogio();
     await alertarQuedaWhatsApp(cfg);
-    if (!cfg.ativo || hora < cfg.horario) return;
-    for (const {grupo, pessoa} of entregasPrevistas(dia, cfg)) {
-      if (!pessoa) continue;
-      const { cliente, clienteId } = grupo.itens[0];
+    if (!cfg.ativo || (!ignorarHorario && hora < cfg.horario)) return;
+    for (const { pessoa, avisos: todos } of lotesPrevistos(dia, cfg)) {
       const vendedorId = pessoa.id;
       const canal = canalDisponivel(cfg, pessoa);
-      // Sem canal no ar, o relatório espera o próximo ciclo em vez de registrar falha.
-      if (!canal || situacao(clienteId, vendedorId, dia, grupo.regras.periodicidade)) continue;
-      const destino = pessoa[canal];
-      // Apenas um envio por ciclo. O próximo ciclo relê baixas, regras e destinatários.
-      const linhas = grupo.itens.map(
-        (i) =>
-          `Vale #${i.vale} · parcela ${i.parcela} · vencimento ${i.vencimento.split("-").reverse().join("/")} · ${moeda(i.saldo)}`,
-      );
-      linhas.push("Total vencido selecionado: " + moeda(grupo.centavos / 100));
-      if (grupo.regras.observacao) linhas.push(grupo.regras.observacao);
-      const arquivo = await relatorioPdf("Pendências de " + cliente, linhas);
+      // Sem canal no ar, o aviso espera o próximo ciclo em vez de registrar falha.
+      if (!canal) continue;
+      const avisos = todos.filter(a => !situacao(a.clienteId, vendedorId, dia, a.regras.periodicidade));
+      if (!avisos.length) continue;
       if (isMockModeEnabled()) return;
-      const registro = execute(
-        `INSERT OR IGNORE INTO automacao_envios(dia,clienteId,vendedorId,canal,estado) VALUES(?,?,?,?,'em envio')`,
-        [dia, clienteId, vendedorId, canal],
+      const lote = randomUUID();
+      // Uma linha por cliente: a chave (dia, cliente, vendedor) impede repetir o aviso no mesmo dia.
+      const registrados = runInTransaction(() =>
+        avisos.filter(a => execute(
+          `INSERT OR IGNORE INTO automacao_envios(dia,clienteId,vendedorId,canal,estado,lote,resumo)
+          VALUES(?,?,?,?,'em envio',?,?)`,
+          [dia, a.clienteId, vendedorId, canal, lote, linhasAviso(a, dia).join("\n")],
+        ).changes > 0),
       );
-      if (!registro.changes) continue;
-      // Captura o banco original mesmo se o usuário mudar para o modo de demonstração durante o POST.
-      const atualizar = db.prepare("UPDATE automacao_envios SET estado=?, detalhe=? WHERE id=?");
+      if (!registrados.length) continue;
+      // Captura o banco original mesmo se o usuário mudar para o modo de demonstração durante o envio.
+      const atualizar = db.prepare("UPDATE automacao_envios SET estado=?, detalhe=? WHERE lote=?");
       try {
-        await enviarArquivo(
-          canal,
-          destino,
-          "Confira as pendências de " + cliente + " no relatório.",
-          arquivo,
-        );
-        atualizar.run("enviado", "", registro.lastInsertRowid);
+        await enviarResumo(canal, pessoa[canal], mensagemVendedor(pessoa.nome, dia, registrados), registrados.length);
+        atualizar.run("enviado", "", lote);
       } catch (e) {
         atualizar.run(
           e instanceof FalhaCanal && !e.incerta ? "falhou" : "conferir",
           e instanceof FalhaCanal ? e.message : "Confira o recebimento antes de repetir.",
-          registro.lastInsertRowid,
+          lote,
         );
       }
+      // Apenas um vendedor por ciclo. O próximo ciclo relê baixas, regras e destinatários.
       return true;
     }
   } finally {
@@ -237,22 +300,19 @@ export function rotasAutomacao() {
       return res.status(409).json({ error: "A lista de usuários mudou. Reabra a aba." });
     const idsElegiveis = new Set(contatos.map(p => p.id));
     if (idsElegiveis.size !== contatos.length) return res.status(400).json({error:"Contato repetido."});
-    for (const canal of ["waha", "telegram"] as const) {
-      const ids = contatos.map((v) => v[canal]).filter(Boolean);
-      if (ids.length !== new Set(ids).size)
-        return res.status(400).json({ error: "Cada vendedor deve ter seu próprio destino." });
-    }
+    const numeros = contatos.map((v) => v.waha).filter(Boolean);
+    if (numeros.length !== new Set(numeros).size)
+      return res.status(400).json({ error: "Cada vendedor deve ter seu próprio destino." });
+    // O chat do Telegram só muda pelo convite (/start) ou pelo botão Desvincular; o valor enviado pela tela é ignorado.
+    const chats = new Map(queryAll<{ id: string; telegram: string }>("SELECT id,telegram FROM automacao_destinos").map(d => [d.id, d.telegram]));
+    for (const v of contatos) v.telegram = chats.get(v.id) ?? "";
     runInTransaction(() => {
       gravar("central", dados.data.central);
       gravar("contatosElegiveis", [...idsElegiveis]);
-      const listas = queryAll<{chave:string; dados:string}>(
-        "SELECT chave,dados FROM automacao_config WHERE chave LIKE 'destinatarios/%' AND json_type(dados)='array'"
-      );
-      for (const lista of listas) {
-        const antes: string[] = JSON.parse(lista.dados);
-        const depois = antes.filter(id => idsElegiveis.has(id));
-        if (antes.length !== depois.length) gravar(lista.chave, depois);
-      }
+      // Quem sai da lista de contatos perde os destinos e deixa de receber, mas continua nas fichas dos clientes.
+      execute(`UPDATE automacao_destinos SET waha='', telegram='' WHERE id NOT IN (SELECT value FROM json_each(?))`, [
+        JSON.stringify([...idsElegiveis]),
+      ]);
       for (const v of contatos)
         execute("INSERT OR REPLACE INTO automacao_destinos VALUES(?,?,?)", [v.id, v.waha, v.telegram]);
     });
@@ -271,50 +331,182 @@ export function rotasAutomacao() {
     if (!dados.success)
       return res.status(400).json({ error: "Confira o intervalo, o atraso, o saldo e a orientação." });
     const {destinatarios, ...regras} = dados.data;
-    const ativos = new Set(vendedores().map(p => p.id));
+    const ativos = new Set(usuariosAtivos().map(p => p.id));
     if (destinatarios?.some(id => !ativos.has(id)))
       return res.status(409).json({error:"A lista de usuários ativos mudou. Reabra a ficha."});
     runInTransaction(() => {
       gravar("cliente/" + req.params.id, regras);
       if (destinatarios !== undefined)
-        gravar("destinatarios/" + req.params.id, destinatarios === null ? null : [...new Set(destinatarios)]);
+        gravar("destinatarios/" + req.params.id, [...new Set(destinatarios ?? [])]);
     });
     res.json(ficha(req.params.id));
   });
   router.get("/previa", (_req, res) => {
     const c = central(),
       { dia } = relogio();
-    res.json(
-      entregasPrevistas(dia, c).map(({grupo:g, pessoa:vendedor}) => {
-        const i = g.itens[0];
-        const canal = canalDisponivel(c, vendedor);
-        return {
-          cliente: i.cliente,
-          vendedor: vendedor?.nome || "Sem vendedor ativo",
-          total: moeda(g.centavos / 100),
-          situacao: !canal
-            ? vendedor[c.canal] ? "Canal desconectado" : "Sem destino"
-            : situacao(i.clienteId, vendedor.id, dia, g.regras.periodicidade)
-              ? "Aguardando intervalo ou revisão"
-              : canal === c.canal ? "Elegível" : "Elegível pelo canal reserva",
-        };
-      }),
+    const previa: ResumoPrevia[] = lotesPrevistos(dia, c).map(({ pessoa, avisos }) => {
+      const canal = canalDisponivel(c, pessoa);
+      const clientes = avisos.map(a => ({
+        cliente: a.cliente,
+        total: moeda(a.centavosVencidos / 100),
+        motivos: motivosAviso(a),
+        situacao: situacao(a.clienteId, pessoa.id, dia, a.regras.periodicidade) ? "Aguardando intervalo ou revisão" : "Elegível",
+      }));
+      const pendentes = avisos.filter((_a, i) => clientes[i].situacao === "Elegível");
+      return {
+        vendedorId: pessoa.id,
+        vendedor: pessoa.nome,
+        situacao: !canal
+          ? pessoa[c.canal] ? "Canal desconectado" : "Sem destino"
+          : !pendentes.length ? "Aguardando intervalo ou revisão"
+          : canal === c.canal ? "Elegível" : "Elegível pelo canal reserva",
+        clientes,
+        mensagem: mensagemVendedor(pessoa.nome, dia, pendentes.length ? pendentes : avisos),
+      };
+    });
+    res.json(previa);
+  });
+  // Dispara agora a rotina diária (ignora o horário, respeita intervalos e o limite de um aviso por dia).
+  router.post("/executar", async (_req, res) => {
+    if (isMockModeEnabled()) return res.status(400).json({ error: "Use a base normal para enviar avisos." });
+    if (!central().ativo) return res.status(409).json({ error: "Ative os envios automáticos e salve antes de executar." });
+    if (trabalhando) return res.status(409).json({ error: "Já há um envio em andamento. Aguarde." });
+    let lotes = 0;
+    while (lotes < 200 && (await executarAutomacao({ ignorarHorario: true }))) lotes++;
+    auditar("automacao_execucao_manual", { lotes });
+    res.json({ lotes, painel: painel() });
+  });
+  router.get("/telegram", async (_req, res) => res.json(await situacaoTelegram()));
+  router.put("/telegram", async (req, res) => {
+    const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+    if (!formatoTokenTelegram.test(token))
+      return res.status(400).json({ error: "Token inválido. Copie a linha inteira que o BotFather enviou (números:letras)." });
+    try {
+      const bot = await identificarBot(token);
+      gravarTokenTelegram(token, bot);
+      auditar("automacao_telegram_token", { bot });
+      res.json(await situacaoTelegram());
+    } catch (e) {
+      res.status(502).json({ error: e instanceof FalhaCanal ? e.message : "Falha ao validar o token." });
+    }
+  });
+  router.delete("/telegram", async (_req, res) => {
+    removerTokenTelegram();
+    auditar("automacao_telegram_token_removido", {});
+    res.json(await situacaoTelegram());
+  });
+  // Link pessoal: ao tocar em Iniciar, o bot recebe "/start <código>" e o sistema sabe de quem é o chat.
+  router.get("/telegram/convite/:id", async (req, res) => {
+    const pessoa = usuariosAtivos().find(p => p.id === req.params.id);
+    if (!pessoa) return res.status(404).json({ error: "Usuário não encontrado." });
+    try {
+      const bot = nomeBotSalvo() ?? (await identificarBot());
+      const chave = "telegramConvite/" + pessoa.id;
+      const codigo = config<string | null>(chave, null) ?? randomBytes(12).toString("hex");
+      gravar(chave, codigo);
+      const link = `https://t.me/${bot}?start=${codigo}`;
+      // QR para o vendedor apontar a câmera do celular: abre o bot já com o convite.
+      const qr = await QRCode.toDataURL(link, { margin: 1, width: 260 }).catch(() => undefined);
+      res.json({ link, qr, bot });
+    } catch (e) {
+      res.status(400).json({ error: e instanceof FalhaCanal ? e.message : "Falha ao gerar o convite." });
+    }
+  });
+  router.get("/responsaveis", (_req, res) => res.json(situacaoResponsaveis()));
+  // Preenche só os clientes com saldo e sem responsável, usando o vendedor da venda mais recente.
+  router.post("/responsaveis/sugerir", (_req, res) => {
+    const { semResponsavel } = situacaoResponsaveis();
+    const aplicar = semResponsavel.filter(c => c.sugerido);
+    runInTransaction(() => {
+      for (const c of aplicar) gravar("destinatarios/" + c.clienteId, [c.sugerido!.id]);
+      auditar("automacao_responsaveis_sugeridos", { clientes: aplicar.map(c => ({ clienteId: c.clienteId, usuarioId: c.sugerido!.id })) });
+    });
+    res.json({ aplicados: aplicar.length, ...situacaoResponsaveis() });
+  });
+  router.delete("/telegram/vinculo/:id", (req, res) => {
+    const atual = queryOne<{ telegram: string }>("SELECT telegram FROM automacao_destinos WHERE id=?", [req.params.id]);
+    if (!atual?.telegram) return res.status(404).json({ error: "Este contato não está vinculado ao Telegram." });
+    runInTransaction(() => {
+      execute("UPDATE automacao_destinos SET telegram='' WHERE id=?", [req.params.id]);
+      execute("DELETE FROM automacao_config WHERE chave=?", ["telegramConvite/" + req.params.id]);
+      auditar("automacao_telegram_desvinculo", { usuarioId: req.params.id });
+    });
+    res.json(painel());
+  });
+  router.post("/telegram/vincular", async (_req, res) => {
+    let mensagens;
+    try {
+      mensagens = await lerMensagensBot(config<number>("telegramOffset", 0));
+    } catch (e) {
+      return res.status(502).json({ error: e instanceof FalhaCanal ? e.message : "Falha ao ler o bot." });
+    }
+    const convites = new Map(
+      queryAll<{ chave: string; dados: string }>("SELECT chave,dados FROM automacao_config WHERE chave LIKE 'telegramConvite/%'")
+        .map(c => [JSON.parse(c.dados) as string, c.chave.slice("telegramConvite/".length)]),
     );
+    const pessoas = new Map(usuariosAtivos().map(p => [p.id, p]));
+    const vinculados: { id: string; nome: string; chatId: string }[] = [];
+    const semConvite = new Set<string>();
+    for (const m of mensagens) {
+      const codigo = /^\/start\s+([A-Za-z0-9_-]{8,64})\s*$/.exec(m.texto)?.[1];
+      const pessoa = codigo ? pessoas.get(convites.get(codigo) ?? "") : undefined;
+      if (!m.privado || !pessoa) {
+        if (m.privado && m.texto.startsWith("/start")) semConvite.add(m.nome || "Contato sem nome");
+        continue;
+      }
+      vinculados.push({ id: pessoa.id, nome: pessoa.nome, chatId: m.chatId });
+    }
+    const ultimo = Math.max(-1, ...mensagens.map(m => m.updateId));
+    runInTransaction(() => {
+      if (ultimo >= 0) gravar("telegramOffset", ultimo + 1);
+      const elegiveis = config<string[] | null>("contatosElegiveis", null);
+      for (const v of vinculados) {
+        // Um chat pertence a uma só pessoa; o convite usado deixa de valer.
+        execute("UPDATE automacao_destinos SET telegram='' WHERE telegram=? AND id<>?", [v.chatId, v.id]);
+        execute(
+          `INSERT INTO automacao_destinos(id,waha,telegram) VALUES(?, '', ?)
+          ON CONFLICT(id) DO UPDATE SET telegram=excluded.telegram`,
+          [v.id, v.chatId],
+        );
+        execute("DELETE FROM automacao_config WHERE chave=?", ["telegramConvite/" + v.id]);
+        if (elegiveis && !elegiveis.includes(v.id)) elegiveis.push(v.id);
+      }
+      if (elegiveis) gravar("contatosElegiveis", elegiveis);
+    });
+    for (const v of vinculados) {
+      auditar("automacao_telegram_vinculo", { usuarioId: v.id });
+      await enviarTextoTelegram(v.chatId, `Pronto, ${v.nome}: este chat vai receber os avisos de cobrança do sistema.`).catch(() => undefined);
+    }
+    res.json({ vinculados: vinculados.map(v => v.nome), semConvite: [...semConvite], painel: painel() });
   });
   router.post("/testar", async (req, res) => {
     const dados = z
       .object({
         canal: z.enum(["waha", "telegram"]),
         id: z.string(),
-        formato: z.enum(["pdf", "imagem"]).default("pdf"),
+        formato: z.enum(["pdf", "imagem", "resumo"]).default("pdf"),
       })
       .safeParse(req.body);
     if (!dados.success) return res.status(400).json({ error: "Selecione canal e vendedor." });
     const { canal, id } = dados.data,
       destino = vendedores().find((v) => v.id === id)?.[canal];
-    if (!destino || isMockModeEnabled())
-      return res.status(400).json({ error: "Salve o destino do vendedor e use a base normal para testar." });
+    // O teste vai só para quem o gerente escolheu e chega marcado como teste, por isso vale também na demonstração.
+    if (!destino)
+      return res.status(400).json({
+        error: canal === "telegram" ? "Este contato ainda não tem Telegram vinculado." : "Este contato não tem WhatsApp salvo.",
+      });
+    auditar("automacao_teste", { canal, usuarioId: id, formato: dados.data.formato });
+    if (canal === "telegram" && !tokenTelegram())
+      return res.status(400).json({ error: "Cadastre o token do bot do Telegram antes de testar." });
     try {
+      if (dados.data.formato === "resumo") {
+        // Conteúdo real de hoje, sem registrar envio: não conta para intervalo nem para o limite diário.
+        const { dia } = relogio();
+        const avisos = lotesPrevistos(dia, central()).find(l => l.pessoa.id === id)?.avisos ?? [];
+        const corpo = avisos.length ? mensagemVendedor(vendedores().find(v => v.id === id)!.nome, dia, avisos) : "Nenhum aviso hoje para este contato.";
+        await enviarResumo(canal, destino, "TESTE · nada foi registrado como enviado.\n\n" + corpo, avisos.length);
+        return res.json({ ok: true, clientes: avisos.length });
+      }
       const arquivo =
         dados.data.formato === "imagem"
           ? { nome: "marca.png", tipo: "image/png", dados: await readFile("src/img/logo.png") }

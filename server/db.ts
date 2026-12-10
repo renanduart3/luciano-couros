@@ -61,6 +61,10 @@ export function initDatabase() {
  UNIQUE(dia, clienteId, vendedorId));
  CREATE INDEX IF NOT EXISTS idx_automacao_periodo ON automacao_envios(clienteId,vendedorId,estado,dia);
 `);
+  // Envios agrupados por vendedor: um lote por mensagem e o texto de cada cliente para auditoria.
+  for (const coluna of ["lote", "resumo"])
+    if (!(db.prepare("PRAGMA table_info(automacao_envios)").all() as Array<{ name: string }>).some(c => c.name === coluna))
+      db.exec(`ALTER TABLE automacao_envios ADD COLUMN ${coluna} TEXT NOT NULL DEFAULT ''`);
   db.exec(`CREATE TABLE IF NOT EXISTS planilhas (
     id TEXT PRIMARY KEY, nome TEXT NOT NULL,
     celulas TEXT NOT NULL DEFAULT '{}', moedas TEXT NOT NULL DEFAULT '[]', formatos TEXT NOT NULL DEFAULT '{}',

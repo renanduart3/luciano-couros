@@ -10,8 +10,8 @@ export function SaldoClienteModal({ cliente, onClose }: { cliente: Cliente; onCl
   const [erro, setErro] = useState("");
   useEffect(() => {
     let ativo = true;
-    api.getClienteHistorico(cliente.id).then(h => {
-      if (ativo) setDados(demonstrativoSaldoCliente(h.cliente, h.vendas));
+    Promise.all([api.getClienteHistorico(cliente.id), api.getCarteiraResumo(cliente.id)]).then(([h, carteira]) => {
+      if (ativo) setDados(demonstrativoSaldoCliente(h.cliente, h.vendas, carteira.saldoBonus));
     }).catch(e => { if (ativo) setErro(e.message || "Não foi possível carregar o saldo."); });
     return () => { ativo = false; };
   }, [cliente.id]);

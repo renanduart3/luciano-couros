@@ -68,10 +68,20 @@ try {
   };
   assert.deepEqual((await api("/")).vendedores.map(p=>p.id), ["usuario_admin"]);
   const destinos = [{id:"usuario_admin",waha:"",telegram:""}, { id: "vend-test", waha: "5511999999999", telegram: "12345" }];
+  // O chat do Telegram só entra pelo convite: a tela não consegue gravá-lo nem trocá-lo.
   await api("/", "PUT", { central: cfg, vendedores: destinos });
+  assert.equal(queryOne<{ telegram: string }>("SELECT telegram FROM automacao_destinos WHERE id='vend-test'").telegram, "");
+  const vincular = (id: string, chat: string) => execute("UPDATE automacao_destinos SET telegram=? WHERE id=?", [chat, id]);
+  vincular("vend-test", "12345");
+  await api("/", "PUT", { central: cfg, vendedores: [destinos[0], { ...destinos[1], telegram: "77777" }] });
+  assert.equal(queryOne<{ telegram: string }>("SELECT telegram FROM automacao_destinos WHERE id='vend-test'").telegram, "12345");
   await api("/clientes/cliente-test", "PUT", { atraso: 40, observacao: "" });
-  assert.equal((await api("/previa"))[0].vendedor, "Administrador");
+  // Sem responsável escolhido, o cliente fica fora da automação.
+  assert.equal((await api("/previa")).length, 0);
   const ficha = "/clientes/cliente-test";
+  // Qualquer usuário ativo pode ser responsável, mesmo fora da lista de contatos.
+  assert.deepEqual((await api(ficha)).vendedores.map(p => p.id).sort(), ["usuario_admin", "vend-test"]);
+  assert.deepEqual((await api(ficha)).destinatarios, []);
   await api(ficha,"PUT",{destinatarios:[], atraso:40});
   await executarAutomacao();
   assert.equal(requisicoes.length,0);
@@ -80,18 +90,18 @@ try {
   await api(ficha,"PUT",{destinatarios:["usuario_admin","vend-test","vend-test"], atraso:40});
   assert.deepEqual((await api("/previa")).map(p=>p.vendedor),["Administrador","Vendedor de teste"]);
   await api(ficha,"PUT",{destinatarios:null});
-  assert.equal((await api("/previa"))[0].vendedor,"Administrador");
+  assert.equal((await api("/previa")).length,0);
   await api(ficha,"PUT",{destinatarios:["vend-test"],atraso:40,observacao:""});
   const previa = await api("/previa");
   assert.equal(previa[0].vendedor,"Vendedor de teste");
   assert.equal(previa.length, 1);
-  assert.match(previa[0].total, /100,00/);
+  assert.match(previa[0].clientes[0].total, /100,00/);
   cfg.regras.minimo = 101;
   await api("/", "PUT", { central: cfg, vendedores: destinos });
   assert.equal((await api("/previa")).length, 0);
   assert.deepEqual((await api("/clientes/cliente-test")).excecoes, { atraso: 40, observacao: "" });
   await api("/clientes/cliente-test", "PUT", {});
-  assert.match((await api("/previa"))[0].total, /200,00/);
+  assert.match((await api("/previa"))[0].clientes[0].total, /200,00/);
   await executarAutomacao();
   assert.equal(enviadosWhatsApp.length, 1);
   assert.equal(enviadosWhatsApp[0].numero, "5511999999999");
@@ -105,13 +115,16 @@ try {
   await executarAutomacao();
   assert.equal(enviadosWhatsApp.length, 2);
   assert.equal(requisicoes.length, 0);
-  // WhatsApp fora do ar: com reserva, o relatório sai pelo Telegram do mesmo contato.
+  // WhatsApp fora do ar: com reserva, o aviso sai em texto pelo Telegram do mesmo contato.
   whatsappOnline = false;
   execute("DELETE FROM automacao_envios");
   assert.equal((await api("/previa"))[0].situacao, "Elegível pelo canal reserva");
   await executarAutomacao();
-  assert.ok(requisicoes.at(-1).url.endsWith("/sendDocument"));
-  assert.equal((requisicoes.at(-1).body as FormData).get("chat_id"), "12345");
+  assert.ok(requisicoes.at(-1).url.endsWith("/sendMessage"));
+  const textoReserva = JSON.parse(requisicoes.at(-1).body as string);
+  assert.equal(textoReserva.chat_id, "12345");
+  assert.match(textoReserva.text, /CLIENTE DE TESTE/);
+  assert.match(textoReserva.text, /Total vencido: R\$\s?200,00/);
   assert.equal(queryOne<{ canal: string }>("SELECT canal FROM automacao_envios").canal, "telegram");
   // Sem reserva, o relatório espera a conexão voltar e nada é registrado.
   execute("DELETE FROM automacao_envios");
@@ -125,11 +138,11 @@ try {
   const situacaoReal = whatsapp.situacao;
   const queda = { estado: "desconectado" as const, desde: new Date(Date.now() - 31 * 60000).toISOString() };
   whatsapp.situacao = () => queda;
-  const comAdmin = [{ ...destinos[0], telegram: "999" }, destinos[1]];
-  await api("/", "PUT", { central: { ...cfg, reserva: false }, vendedores: comAdmin });
+  vincular("usuario_admin", "999");
+  await api("/", "PUT", { central: { ...cfg, reserva: false }, vendedores: destinos });
   await executarAutomacao();
   await executarAutomacao();
-  const alertas = requisicoes.filter((r) => r.url.endsWith("/sendMessage"));
+  const alertas = requisicoes.filter((r) => r.url.endsWith("/sendMessage") && JSON.parse(r.body as string).chat_id === "999");
   assert.equal(alertas.length, 1);
   assert.equal(JSON.parse(alertas[0].body as string).chat_id, "999");
   whatsapp.situacao = situacaoReal;
@@ -147,12 +160,22 @@ try {
   await api("/testar", "POST", { canal: "telegram", id: "vend-test", formato: "pdf" });
   assert.ok(requisicoes.at(-1).url.endsWith("/sendDocument"));
   assert.equal(queryOne<{ n: number }>("SELECT count(*) n FROM automacao_envios").n, 2);
+  // Remover o contato apaga os destinos: o vendedor continua responsável, mas fica sem destino.
   await api("/", "PUT", {central:cfg, vendedores:[]});
-  assert.equal((await api("/previa")).length,0);
-  assert.deepEqual((await api(ficha)).vendedores,[]);
+  assert.equal((await api("/previa"))[0].situacao,"Sem destino");
+  assert.deepEqual((await api(ficha)).destinatarios,["vend-test"]);
   assert.equal((await fetchLocal(base+"/testar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:"vend-test",canal:"telegram"})})).status,400);
   await api("/", "PUT", {central:cfg, vendedores:destinos});
-  assert.deepEqual((await api(ficha)).destinatarios,[]);
+  vincular("vend-test", "12345");
+  // Destino de volta; os avisos de hoje já foram registrados, então aguarda o intervalo.
+  assert.equal((await api("/previa"))[0].situacao,"Aguardando intervalo ou revisão");
+  // Desvincular apaga só o chat do Telegram, mantendo o WhatsApp.
+  const desvinculado = await api("/telegram/vinculo/vend-test", "DELETE");
+  assert.deepEqual(desvinculado.vendedores.find(v => v.id === "vend-test").telegram, "");
+  assert.equal(desvinculado.vendedores.find(v => v.id === "vend-test").waha, "5511999999999");
+  assert.ok(queryOne("SELECT 1 FROM auditoria WHERE acao='automacao_telegram_desvinculo'"));
+  assert.equal((await fetchLocal(base + "/telegram/vinculo/vend-test", { method: "DELETE" })).status, 404);
+  assert.equal(desvinculado.demonstracao, false);
   execute("UPDATE vale_parcelas SET status='paga',saldo=0");
   assert.equal((await api("/previa")).length, 0);
   console.log(

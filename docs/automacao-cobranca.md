@@ -20,17 +20,35 @@ Se algo travar:
 
 A integração não é oficial do WhatsApp. Atualizações do WhatsApp podem exigir uma nova versão do sistema.
 
-## Telegram
+## Telegram (canal principal)
 
-1. Crie o bot da empresa pelo BotFather. Defina `TELEGRAM_BOT_TOKEN` no `.env` da pasta do sistema e reinicie o sistema. A atualização do sistema preserva o `.env`.
-2. Peça ao vendedor para abrir a conversa privada com o bot e enviar uma mensagem de identificação. O administrador pode consultar `getUpdates` pela Bot API a partir do servidor para obter o campo `message.chat.id`. Confira que o chat é privado e confirme a identidade com o vendedor antes de salvar o destino.
-3. Na aba Automação, selecione Telegram no teste. Confirme o recebimento no celular. O canal do teste é independente do canal de envio automático.
+A tela Configurações → Automação segue quatro passos, com o andamento no topo.
+
+1. **Bot:** no Telegram, @BotFather → `/newbot` → nome → usuário terminado em `bot`. Cole o token e clique em **Salvar token** (fica só no servidor). Feito uma vez.
+2. **Vendedores:** clique em **Convidar** na linha da pessoa. Ela aponta a câmera do celular para o QR, abre no Telegram e toca em **Iniciar**. O vínculo aparece sozinho, sem clicar em nada. Se ela não estiver na loja, use **Copiar link** e mande. O chat não é editável; **Desvincular** pede confirmação.
+3. **Clientes:** a lista mostra quem tem saldo e está sem responsável. **Aplicar sugestão** coloca o vendedor da última venda como responsável (só nos clientes sem ninguém). Para outro ou mais de um, use a ficha do cliente → Automação de cobrança.
+4. **Regras:** valem para todos; personalize na ficha quando precisar. Depois, ligue o **Envio automático** e salve.
+
+O WhatsApp está desativado na tela por enquanto; o código continua no sistema para voltar no futuro.
+
+**Valores:** o "Saldo devedor" de cada cliente na mensagem é o mesmo "Pendente" da ficha. Vales em ordem de cobrança aparecem como "Em ordem de cobrança #N" e entram no saldo. Se o cliente tem bônus, a mensagem mostra o bônus e quanto fica a pagar depois dele. Se as parcelas não fecharem com o saldo da ficha, a mensagem pede conferência antes de cobrar.
+
+## O que é avisado
+
+Cada cliente segue o padrão geral, com exceções na ficha do cliente (Personalizar):
+
+- **Vencidas**: parcelas com atraso maior que o número de dias configurado, desde que a soma vencida atinja o saldo mínimo.
+- **A vencer**: parcelas que vencem de hoje até N dias (0 desliga).
+- **Cheques e duplicatas a compensar**: títulos aguardando compensação com vencimento até N dias, incluindo os já vencidos (0 desliga).
+- **Saldo acima do limite**: soma de todas as parcelas em aberto, vencidas ou não, acima do valor (0 desliga).
+
+Todo dia, a partir do horário escolhido, a rotina do servidor monta **uma mensagem por vendedor** com todos os clientes dele que entraram em alguma regra. No Telegram vai em texto; no WhatsApp, em PDF. Cada cliente avisado vira uma linha no histórico (com o texto enviado), o que impede repetir o mesmo cliente para a mesma pessoa no mesmo dia e controla o intervalo entre avisos. **Executar agora** dispara a rotina fora do horário, com as mesmas travas.
 
 ## Regras e retomada
 
-Em Configurações → Automação → Contatos para envio, selecione uma pessoa, clique em Adicionar contato e salve. A ficha de cada cliente permite escolher entre os contatos habilitados. Ao remover um contato e salvar, a pessoa também sai das seleções individuais. Adicioná-la novamente permite uma nova seleção nas fichas.
+Em Configurações → Automação → Contatos e canais, adicione cada pessoa e cadastre o destino dela em cada canal. Ao remover um contato e salvar, os destinos dele são apagados e ele deixa de receber, mesmo continuando como responsável nas fichas.
 
-O gerente escolhe um canal para os envios automáticos. Com a opção de reserva marcada, quando o canal principal estiver fora do ar o relatório sai pelo outro canal cadastrado do contato. Sem canal disponível, o relatório espera a conexão voltar. A periodicidade conta dias corridos desde o último relatório enviado daquele cliente a cada destinatário selecionado. O horário segue o relógio do servidor. Ao voltar a funcionar, o serviço verifica os saldos atuais. Cada destinatário recebe no máximo um relatório por cliente no dia. O administrador vem selecionado por padrão. Na ficha do cliente, marque ou desmarque administradores e vendedores. Uma lista vazia suspende os avisos desse cliente.
+O gerente escolhe um canal para os envios automáticos. Com a opção de reserva marcada, quando o canal principal estiver fora do ar o relatório sai pelo outro canal cadastrado do contato. Sem canal disponível, o relatório espera a conexão voltar. A periodicidade conta dias corridos desde o último relatório enviado daquele cliente a cada destinatário selecionado. O horário segue o relógio do servidor. Ao voltar a funcionar, o serviço verifica os saldos atuais. Cada destinatário recebe no máximo um aviso por cliente no dia. Na ficha do cliente, aba Automação de cobrança, use **Adicionar responsável** para escolher um ou mais vendedores e administradores. Todos os escolhidos recebem os avisos daquele cliente. Sem nenhum responsável, a automação não envia nada desse cliente.
 
 O relatório considera parcelas de vales em aberto, fora de ordem de cobrança ativa. “Mais de 40 dias” inclui o 41º dia. O valor mínimo é aplicado à soma das parcelas elegíveis do cliente. Na ficha, marcar Personalizar grava apenas aquele campo. Uma orientação personalizada vazia suprime a orientação geral. Desmarcar Personalizar restaura a herança.
 

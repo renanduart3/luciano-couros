@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## 1.50.3 — 10/12/2026
+
+- Criar ordem de cobrança: clique no título das colunas **Vale**, **Emissão** ou **Saldo** para ordenar a lista do maior para o menor; clicando de novo, inverte. A seta mostra a ordem em uso.
+
 ## 1.50.2 — 10/12/2026
 
 - Relatório de vendas: o card **Ticket médio** foi trocado por **Lucro / m**, o lucro dos itens vendidos em metro dividido pelos metros vendidos. Ex.: R$ 300 de lucro em 100 m = R$ 3,00 por metro. Os descontos entram na conta.

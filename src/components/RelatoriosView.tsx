@@ -267,6 +267,7 @@ export function RelatoriosView() {
       const baseValorMetros = itensMetros.reduce((total: number, item: any) => total + Number(item.valorVendaLiquido || 0), 0);
       const baseValorUnidades = itensUnidades.reduce((total: number, item: any) => total + Number(item.valorVendaLiquido || 0), 0);
       const custo = itens.reduce((total: number, item: any) => total + Number(item.custoTotal || 0), 0);
+      const custoMetros = itensMetros.reduce((total: number, item: any) => total + Number(item.custoTotal || 0), 0);
       const totalVenda = Number(venda.totalLiquido || 0);
       const baseValorItens = baseValorMetros + baseValorUnidades;
       // Concilia descontos e arredondamentos para que os dois grupos sempre
@@ -274,7 +275,7 @@ export function RelatoriosView() {
       const fatorConciliacao = baseValorItens > 0 ? totalVenda / baseValorItens : 0;
       const valorMetros = baseValorMetros * fatorConciliacao;
       const valorUnidades = baseValorUnidades * fatorConciliacao;
-      return { ...venda, metragem, unidades, valorMetros, valorUnidades, custo, lucro: totalVenda - custo };
+      return { ...venda, metragem, unidades, valorMetros, valorUnidades, custo, lucro: totalVenda - custo, lucroMetros: valorMetros - custoMetros };
     });
     return linhas.sort((a: any, b: any) => {
       if (ordenacaoAtual === "data_asc") return compararTexto(a.data, b.data) || compararNumero(a.numeroSequencial, b.numeroSequencial);
@@ -300,7 +301,8 @@ export function RelatoriosView() {
     valorUnidades: resumo.valorUnidades + Number(venda.valorUnidades || 0),
     custo: resumo.custo + Number(venda.custo || 0),
     lucro: resumo.lucro + Number(venda.lucro || 0),
-  }), { quantidade: 0, valorBruto: 0, desconto: 0, total: 0, metragem: 0, unidades: 0, valorMetros: 0, valorUnidades: 0, custo: 0, lucro: 0 }), [linhasVendas]);
+    lucroMetros: resumo.lucroMetros + Number(venda.lucroMetros || 0),
+  }), { quantidade: 0, valorBruto: 0, desconto: 0, total: 0, metragem: 0, unidades: 0, valorMetros: 0, valorUnidades: 0, custo: 0, lucro: 0, lucroMetros: 0 }), [linhasVendas]);
 
   const linhasFornecedores = useMemo(() => {
     const mapa = new Map<string, any>();
@@ -607,7 +609,7 @@ export function RelatoriosView() {
           </div>
           <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
             <h3 className="text-[11px] font-black uppercase text-slate-600">Resumo do período</h3>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5"><CardResumo titulo="Valor líquido" valor={formatCurrency(resumoVendas.total)} destaque="text-blue-800" /><CardResumo titulo="Valor bruto" valor={formatCurrency(resumoVendas.valorBruto)} /><CardResumo titulo="Desconto" valor={formatCurrency(resumoVendas.desconto)} /><CardResumo titulo="Custo" valor={formatCurrency(resumoVendas.custo)} /><CardResumo titulo="Lucro" valor={formatCurrency(resumoVendas.lucro)} destaque={resumoVendas.lucro >= 0 ? "text-emerald-800" : "text-red-800"} /><CardResumo titulo="Vendas" valor={String(resumoVendas.quantidade)} /><CardResumo titulo="Metros" valor={`${formatDecimal(resumoVendas.metragem)} m`} destaque="text-amber-800" /><CardResumo titulo="Unidades" valor={`${formatDecimal(resumoVendas.unidades)} un`} destaque="text-violet-800" /><CardResumo titulo="R$ em metros" valor={formatCurrency(resumoVendas.valorMetros)} destaque="text-amber-800" /><CardResumo titulo="R$ em unidades" valor={formatCurrency(resumoVendas.valorUnidades)} destaque="text-violet-800" /><CardResumo titulo="Ticket médio" dica="Valor líquido dividido pelo número de vendas." valor={formatCurrency(resumoVendas.quantidade ? resumoVendas.total / resumoVendas.quantidade : 0)} destaque="text-blue-800" /><CardResumo titulo="% Lucro médio" dica="Lucro sobre o valor vendido (margem). Ex.: 30% = de cada R$ 100 vendidos, R$ 30 são lucro." valor={formatPercentual(percentualSobre(resumoVendas.lucro, resumoVendas.total))} destaque={resumoVendas.lucro >= 0 ? "text-emerald-800" : "text-red-800"} /><CardResumo titulo="% Sobre o custo" dica="Quanto se vendeu acima do custo (markup). Ex.: 40% = custou R$ 100 e vendeu por R$ 140." valor={formatPercentual(percentualSobre(resumoVendas.lucro, resumoVendas.custo))} destaque={resumoVendas.lucro >= 0 ? "text-emerald-800" : "text-red-800"} /><CardResumo titulo="Preço médio / m" valor={formatCurrency(resumoVendas.metragem ? resumoVendas.valorMetros / resumoVendas.metragem : 0)} destaque="text-amber-800" /><CardResumo titulo="Preço médio / un" valor={formatCurrency(resumoVendas.unidades ? resumoVendas.valorUnidades / resumoVendas.unidades : 0)} destaque="text-violet-800" /></div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5"><CardResumo titulo="Valor líquido" valor={formatCurrency(resumoVendas.total)} destaque="text-blue-800" /><CardResumo titulo="Valor bruto" valor={formatCurrency(resumoVendas.valorBruto)} /><CardResumo titulo="Desconto" valor={formatCurrency(resumoVendas.desconto)} /><CardResumo titulo="Custo" valor={formatCurrency(resumoVendas.custo)} /><CardResumo titulo="Lucro" valor={formatCurrency(resumoVendas.lucro)} destaque={resumoVendas.lucro >= 0 ? "text-emerald-800" : "text-red-800"} /><CardResumo titulo="Vendas" valor={String(resumoVendas.quantidade)} /><CardResumo titulo="Metros" valor={`${formatDecimal(resumoVendas.metragem)} m`} destaque="text-amber-800" /><CardResumo titulo="Unidades" valor={`${formatDecimal(resumoVendas.unidades)} un`} destaque="text-violet-800" /><CardResumo titulo="R$ em metros" valor={formatCurrency(resumoVendas.valorMetros)} destaque="text-amber-800" /><CardResumo titulo="R$ em unidades" valor={formatCurrency(resumoVendas.valorUnidades)} destaque="text-violet-800" /><CardResumo titulo="Lucro / m" dica="Lucro dos itens vendidos em metro dividido pelos metros vendidos. Ex.: R$ 300 de lucro em 100 m = R$ 3,00 por metro." valor={formatCurrency(resumoVendas.metragem ? resumoVendas.lucroMetros / resumoVendas.metragem : 0)} destaque={resumoVendas.lucroMetros >= 0 ? "text-emerald-800" : "text-red-800"} /><CardResumo titulo="% Lucro médio" dica="Lucro sobre o valor vendido (margem). Ex.: 30% = de cada R$ 100 vendidos, R$ 30 são lucro." valor={formatPercentual(percentualSobre(resumoVendas.lucro, resumoVendas.total))} destaque={resumoVendas.lucro >= 0 ? "text-emerald-800" : "text-red-800"} /><CardResumo titulo="% Sobre o custo" dica="Quanto se vendeu acima do custo (markup). Ex.: 40% = custou R$ 100 e vendeu por R$ 140." valor={formatPercentual(percentualSobre(resumoVendas.lucro, resumoVendas.custo))} destaque={resumoVendas.lucro >= 0 ? "text-emerald-800" : "text-red-800"} /><CardResumo titulo="Preço médio / m" valor={formatCurrency(resumoVendas.metragem ? resumoVendas.valorMetros / resumoVendas.metragem : 0)} destaque="text-amber-800" /><CardResumo titulo="Preço médio / un" valor={formatCurrency(resumoVendas.unidades ? resumoVendas.valorUnidades / resumoVendas.unidades : 0)} destaque="text-violet-800" /></div>
           </section>
         </div>}
 

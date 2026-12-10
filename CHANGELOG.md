@@ -1,5 +1,17 @@
 # Histórico de versões
 
+## 1.50.0 — 10/12/2026
+
+- **Cobrança pelo Telegram:** em Configurações → Automação, quatro passos: salvar o token do bot, convidar cada vendedor (QR ou link; o vínculo aparece sozinho quando ele toca em Iniciar), definir os responsáveis dos clientes (com sugestão pelo vendedor da última venda) e ligar o envio automático.
+- Todo dia, no horário escolhido, cada vendedor recebe **uma mensagem** com os clientes dele que entraram em alguma regra: parcelas vencidas há mais de N dias, parcelas a vencer, cheques e duplicatas a compensar e saldo acima do limite. Cada cliente pode ter regras próprias na ficha.
+- O saldo da mensagem é o mesmo "Pendente" da ficha; vales em ordem de cobrança e bônus do cliente aparecem na mensagem. **Executar agora** dispara a rotina fora do horário, sem repetir o mesmo cliente no mesmo dia.
+- O WhatsApp fica desativado na tela por enquanto.
+- Demonstrativo de saldo do cliente: mostra o bônus disponível e quanto fica a pagar depois dele.
+- Compras: vários orçamentos abertos por fornecedor, com editar, comprar, imprimir, duplicar, cancelar, reabrir e excluir. Cancelar a compra devolve o orçamento de origem.
+- A senha de operação vale só nas vendas; as demais autorizações pedem a senha do gerente.
+- Cheque e duplicata do emitente trazem nome e CPF/CNPJ do cadastro do cliente.
+- Relatório de vendas: % de lucro por venda, % de lucro médio, % sobre o custo, ticket médio e preço médio por metro/unidade.
+
 ## 1.49.1 — 04/12/2026
 
 - Editar um fornecedor ou um material por uma tela que não envia o campo "ativo" não o inativa mais; o valor atual é mantido. No fornecedor, o mesmo vale para o WhatsApp.

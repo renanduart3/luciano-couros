@@ -1,9 +1,11 @@
 import React, { useState } from "react";
-import { X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronsUpDown, X } from "lucide-react";
 import { OrdemCobranca, Venda } from "../types";
 import { formatCurrency, formatDate, todayLocalIso } from "../lib/utils";
 import { api } from "../lib/api";
 import { OrdemCobrancaDemonstrativoModal } from "./OrdemCobrancaDemonstrativoModal";
+
+type ColunaOrdem = "vale" | "emissao" | "saldo";
 
 interface Props {
   clienteId: string;
@@ -21,7 +23,25 @@ export function CobrancaValesModal({ clienteId, clienteNome, vales, onClose, onS
   const [error, setError] = useState("");
   const [ordem, setOrdem] = useState<OrdemCobranca | null>(null);
   const total = vales.reduce((s, v) => s + Number(v.saldoRestante), 0);
-  const valesOrdenados = [...vales].sort((a, b) => Number(b.saldoRestante) - Number(a.saldoRestante));
+  // Clique na coluna: primeiro do maior para o menor; clicando de novo, inverte.
+  const [ordenacao, setOrdenacao] = useState<{ coluna: ColunaOrdem; desc: boolean }>({ coluna: "saldo", desc: true });
+  const valesOrdenados = [...vales].sort((a, b) => {
+    const comparacao = ordenacao.coluna === "vale" ? Number(a.numeroSequencial) - Number(b.numeroSequencial)
+      : ordenacao.coluna === "emissao" ? String(a.data).localeCompare(String(b.data))
+      : Number(a.saldoRestante) - Number(b.saldoRestante);
+    return (ordenacao.desc ? -comparacao : comparacao) || Number(a.numeroSequencial) - Number(b.numeroSequencial);
+  });
+  const ordenarPor = (coluna: ColunaOrdem) =>
+    setOrdenacao(atual => atual.coluna === coluna ? { coluna, desc: !atual.desc } : { coluna, desc: true });
+  const cabecalho = (coluna: ColunaOrdem, rotulo: string, direita = false) => {
+    const ativa = ordenacao.coluna === coluna;
+    const Icone = !ativa ? ChevronsUpDown : ordenacao.desc ? ArrowDown : ArrowUp;
+    return <th className={direita ? "text-right" : ""} aria-sort={ativa ? (ordenacao.desc ? "descending" : "ascending") : "none"}>
+      <button type="button" disabled={saving} onClick={() => ordenarPor(coluna)} className={`inline-flex items-center gap-1 uppercase hover:text-slate-950 ${ativa ? "text-slate-950" : ""}`}>
+        {rotulo}<Icone size={12} className={ativa ? "" : "opacity-40"}/>
+      </button>
+    </th>;
+  };
   const registrar = async () => {
     if (saving) return;
     setSaving(true); setError("");
@@ -38,7 +58,7 @@ export function CobrancaValesModal({ clienteId, clienteNome, vales, onClose, onS
       <div className="space-y-3 overflow-y-auto p-3">
         <div><h3 className="font-bold">{clienteNome}</h3><p className="text-xs text-slate-500">{vales.length} vale(s) selecionado(s)</p></div>
         <table className="w-full text-left text-xs">
-          <thead><tr><th>Vale</th><th>Emissão</th><th className="text-right">Saldo</th></tr></thead>
+          <thead><tr>{cabecalho("vale", "Vale")}{cabecalho("emissao", "Emissão")}{cabecalho("saldo", "Saldo", true)}</tr></thead>
           <tbody>{valesOrdenados.map(v => <tr key={v.id} className="border-t border-slate-200"><td>#{v.numeroSequencial}</td><td>{formatDate(v.data)}</td><td className="text-right font-mono">{formatCurrency(v.saldoRestante)}</td></tr>)}</tbody>
           <tfoot className="border-t-2 border-slate-300 font-bold text-emerald-800"><tr><th scope="row" colSpan={2} className="pt-2">Total</th><td className="pt-2 text-right font-mono">{formatCurrency(total)}</td></tr></tfoot>
         </table>

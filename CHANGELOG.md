@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## 1.50.2 — 10/12/2026
+
+- Relatório de vendas: o card **Ticket médio** foi trocado por **Lucro / m**, o lucro dos itens vendidos em metro dividido pelos metros vendidos. Ex.: R$ 300 de lucro em 100 m = R$ 3,00 por metro. Os descontos entram na conta.
+
 ## 1.50.1 — 10/12/2026
 
 - ATUALIZAR SISTEMA mais confiável: encerra de verdade o servidor e o processo do WhatsApp antes de instalar, e não falha mais quando algum arquivo do projeto foi alterado na máquina.

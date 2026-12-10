@@ -46,6 +46,10 @@ Todo dia, a partir do horário escolhido, a rotina do servidor monta **uma mensa
 
 ## Regras e retomada
 
+**Computador desligado:** os avisos só saem com o sistema ligado e com internet. O serviço inicia junto com o Windows, sem precisar entrar no usuário. Ao voltar, a rotina olha os saldos de hoje e manda um aviso só, sem acumular os dias em que ficou desligado. Se já passou do horário, o aviso sai em até 1 minuto. Um envio interrompido pelo desligamento vira "conferir" e segura o cliente só naquele dia.
+
+**Últimas mensagens:** a tela mostra as 10 mensagens mais recentes, uma linha por mensagem, com a seta para ver o texto. As antigas saem sozinhas. O banco guarda só o necessário para as regras: o último aviso de cada cliente para cada responsável. Mensagens aguardando conferência continuam na lista até serem resolvidas.
+
 Em Configurações → Automação → Contatos e canais, adicione cada pessoa e cadastre o destino dela em cada canal. Ao remover um contato e salvar, os destinos dele são apagados e ele deixa de receber, mesmo continuando como responsável nas fichas.
 
 O gerente escolhe um canal para os envios automáticos. Com a opção de reserva marcada, quando o canal principal estiver fora do ar o relatório sai pelo outro canal cadastrado do contato. Sem canal disponível, o relatório espera a conexão voltar. A periodicidade conta dias corridos desde o último relatório enviado daquele cliente a cada destinatário selecionado. O horário segue o relógio do servidor. Ao voltar a funcionar, o serviço verifica os saldos atuais. Cada destinatário recebe no máximo um aviso por cliente no dia. Na ficha do cliente, aba Automação de cobrança, use **Adicionar responsável** para escolher um ou mais vendedores e administradores. Todos os escolhidos recebem os avisos daquele cliente. Sem nenhum responsável, a automação não envia nada desse cliente.

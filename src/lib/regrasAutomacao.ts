@@ -76,16 +76,17 @@ export interface PainelAutomacao {
   usuariosDisponiveis?: Destinatario[];
   destinatarios?: string[] | null;
   demonstracao?: boolean;
-  historico?: {
-    id: number;
-    dia: string;
-    cliente: string;
-    vendedor: string;
-    canal: Canal;
-    estado: string;
-    detalhe: string;
-    resumo?: string;
-  }[];
+  /** Uma linha por mensagem enviada: as 10 mais recentes e as que aguardam conferência. */
+  historico?: MensagemEnviada[];
+}
+export interface MensagemEnviada {
+  id: number;
+  dia: string;
+  vendedor: string;
+  canal: Canal;
+  estado: string;
+  detalhe: string;
+  clientes: { cliente: string; resumo: string }[];
 }
 export interface TelegramSituacao {
   configurado: boolean;

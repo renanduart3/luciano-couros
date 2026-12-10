@@ -23,7 +23,7 @@ import {
   type AvisoCliente, type ContaCliente, type OrdemAberta, type ParcelaAberta, type TituloAberto,
 } from "./avisosCobranca.js";
 import { whatsapp } from "./whatsapp.js";
-import type { Canal, ResumoPrevia, TelegramSituacao } from "../src/lib/regrasAutomacao.js";
+import type { Canal, MensagemEnviada, ResumoPrevia, TelegramSituacao } from "../src/lib/regrasAutomacao.js";
 
 // ~7,5 MB de PNG; o parser JSON da rota aceita 12 MB.
 const MAX_IMAGEM_BASE64 = 10_000_000;
@@ -76,10 +76,43 @@ function painel(): PainelAutomacao {
     vendedores: vendedores(usuarios),
     usuariosDisponiveis: usuarios,
     demonstracao: isMockModeEnabled(),
-    historico: queryAll(`SELECT e.id,e.dia,c.nome cliente,u.nome vendedor,e.canal,e.estado,e.detalhe,e.resumo
-    FROM automacao_envios e LEFT JOIN clientes c ON c.id=e.clienteId LEFT JOIN usuarios u ON u.id=e.vendedorId
-    ORDER BY e.id DESC LIMIT 100`),
+    historico: historicoMensagens(),
   };
+}
+
+// Cada mensagem é um lote; registros antigos, sem lote, contam como uma mensagem cada.
+const chaveLote = (t: string) => `CASE WHEN ${t}.lote='' THEN 'id' || ${t}.id ELSE ${t}.lote END`;
+const MENSAGENS_NO_HISTORICO = 10;
+const lotesRecentes = `SELECT ${chaveLote("r")} FROM automacao_envios r GROUP BY ${chaveLote("r")} ORDER BY MAX(r.id) DESC LIMIT ${MENSAGENS_NO_HISTORICO}`;
+/** As 10 mensagens mais recentes, mais as que ainda aguardam conferência (essas nunca somem da tela). */
+function historicoMensagens(): MensagemEnviada[] {
+  const linhas = queryAll<{ id: number; chave: string; dia: string; cliente: string | null; vendedor: string | null; canal: Canal; estado: string; detalhe: string; resumo: string }>(
+    `SELECT e.id, ${chaveLote("e")} chave, e.dia, c.nome cliente, u.nome vendedor, e.canal, e.estado, e.detalhe, e.resumo
+    FROM automacao_envios e LEFT JOIN clientes c ON c.id=e.clienteId LEFT JOIN usuarios u ON u.id=e.vendedorId
+    WHERE ${chaveLote("e")} IN (${lotesRecentes}) OR e.estado IN ('em envio','conferir')
+    ORDER BY e.id DESC`,
+  );
+  const mensagens = new Map<string, MensagemEnviada>();
+  for (const l of linhas) {
+    const m = mensagens.get(l.chave) ?? { id: l.id, dia: l.dia, vendedor: l.vendedor ?? "", canal: l.canal, estado: l.estado, detalhe: l.detalhe, clientes: [] };
+    m.id = Math.min(m.id, l.id);
+    m.clientes.unshift({ cliente: l.cliente ?? "Cliente removido", resumo: l.resumo });
+    mensagens.set(l.chave, m);
+  }
+  return [...mensagens.values()];
+}
+/**
+ * Mantém o histórico pequeno para sempre: fora das 10 mensagens mais recentes, guarda só o necessário
+ * para as regras (o último aviso de cada cliente para cada responsável e o último que foi entregue).
+ */
+function podarHistorico() {
+  const necessario = `e.estado IN ('em envio','conferir') OR ${chaveLote("e")} IN (${lotesRecentes})
+    OR e.id=(SELECT MAX(x.id) FROM automacao_envios x WHERE x.clienteId=e.clienteId AND x.vendedorId=e.vendedorId)
+    OR e.id=(SELECT MAX(x.id) FROM automacao_envios x WHERE x.clienteId=e.clienteId AND x.vendedorId=e.vendedorId AND x.estado='enviado')`;
+  execute(`DELETE FROM automacao_envios WHERE id IN (SELECT e.id FROM automacao_envios e WHERE NOT (${necessario}))`);
+  // O texto da mensagem só interessa enquanto ela aparece na tela.
+  execute(`UPDATE automacao_envios AS e SET resumo='' WHERE e.resumo<>'' AND e.estado NOT IN ('em envio','conferir')
+    AND ${chaveLote("e")} NOT IN (${lotesRecentes})`);
 }
 
 // Todas as parcelas em aberto: as vencidas, as a vencer e o saldo total entram nas regras.
@@ -158,8 +191,9 @@ function relogio() {
 }
 function situacao(cliente: string, vendedor: string, dia: string, intervalo: number) {
   return queryOne(
+    // Envio sem confirmação segura só o próprio dia: no dia seguinte o cliente volta a ser avisado com os saldos novos.
     `SELECT id FROM automacao_envios WHERE clienteId=? AND vendedorId=? AND
-    (estado IN ('em envio','conferir') OR dia=? OR (estado='enviado' AND julianday(?)-julianday(dia)<?)) LIMIT 1`,
+    (dia=? OR (estado='enviado' AND julianday(?)-julianday(dia)<?)) LIMIT 1`,
     [cliente, vendedor, dia, dia, intervalo],
   );
 }
@@ -228,9 +262,15 @@ function situacaoResponsaveis() {
   return { comSaldo: clientes.length, semResponsavel };
 }
 export async function executarAutomacao({ ignorarHorario = false } = {}) {
-  if (trabalhando || isMockModeEnabled()) return;
+  if (trabalhando) return;
   trabalhando = true;
+  // Na base de demonstração a rotina também roda, para testes; a mensagem sai marcada como teste.
+  const demonstracao = isMockModeEnabled();
   try {
+    // Fora de um envio, nada pode estar "em envio": o sistema foi desligado ou caiu no meio do envio anterior.
+    execute(`UPDATE automacao_envios SET estado='conferir',
+      detalhe='O sistema foi desligado durante o envio. Confira no celular se a mensagem chegou.' WHERE estado='em envio'`);
+    podarHistorico();
     const cfg = central();
     const { dia, hora } = relogio();
     await alertarQuedaWhatsApp(cfg);
@@ -242,7 +282,8 @@ export async function executarAutomacao({ ignorarHorario = false } = {}) {
       if (!canal) continue;
       const avisos = todos.filter(a => !situacao(a.clienteId, vendedorId, dia, a.regras.periodicidade));
       if (!avisos.length) continue;
-      if (isMockModeEnabled()) return;
+      // Trocou de base no meio do ciclo: para e recomeça no próximo, já na base certa.
+      if (isMockModeEnabled() !== demonstracao) return;
       const lote = randomUUID();
       // Uma linha por cliente: a chave (dia, cliente, vendedor) impede repetir o aviso no mesmo dia.
       const registrados = runInTransaction(() =>
@@ -256,7 +297,8 @@ export async function executarAutomacao({ ignorarHorario = false } = {}) {
       // Captura o banco original mesmo se o usuário mudar para o modo de demonstração durante o envio.
       const atualizar = db.prepare("UPDATE automacao_envios SET estado=?, detalhe=? WHERE lote=?");
       try {
-        await enviarResumo(canal, pessoa[canal], mensagemVendedor(pessoa.nome, dia, registrados), registrados.length);
+        const mensagem = mensagemVendedor(pessoa.nome, dia, registrados);
+        await enviarResumo(canal, pessoa[canal], demonstracao ? "TESTE · base de demonstração (clientes fictícios)\n\n" + mensagem : mensagem, registrados.length);
         atualizar.run("enviado", "", lote);
       } catch (e) {
         atualizar.run(
@@ -368,7 +410,6 @@ export function rotasAutomacao() {
   });
   // Dispara agora a rotina diária (ignora o horário, respeita intervalos e o limite de um aviso por dia).
   router.post("/executar", async (_req, res) => {
-    if (isMockModeEnabled()) return res.status(400).json({ error: "Use a base normal para enviar avisos." });
     if (!central().ativo) return res.status(409).json({ error: "Ative os envios automáticos e salve antes de executar." });
     if (trabalhando) return res.status(409).json({ error: "Já há um envio em andamento. Aguarde." });
     let lotes = 0;
@@ -554,12 +595,13 @@ export function rotasAutomacao() {
   router.post("/envios/:id/revisar", (req, res) => {
     if (trabalhando || !["recebido", "repetir"].includes(req.body?.acao))
       return res.status(409).json({ error: "Aguarde o fim do envio e selecione uma ação." });
-    const condicao = "WHERE id=? AND estado IN ('em envio','conferir','falhou')";
+    // A ação vale para a mensagem inteira (todos os clientes do mesmo lote).
+    const condicao = `WHERE estado IN ('em envio','conferir','falhou') AND (id=?
+      OR (lote<>'' AND lote=(SELECT lote FROM automacao_envios WHERE id=?)))`;
+    const parametros = [req.params.id, req.params.id];
     if (req.body.acao === "recebido")
-      execute("UPDATE automacao_envios SET estado='enviado', detalhe='Confirmado pelo gerente' " + condicao, [
-        req.params.id,
-      ]);
-    else execute("DELETE FROM automacao_envios " + condicao, [req.params.id]);
+      execute("UPDATE automacao_envios SET estado='enviado', detalhe='Confirmado pelo gerente' " + condicao, parametros);
+    else execute("DELETE FROM automacao_envios " + condicao, parametros);
     res.json(painel());
   });
   return router;

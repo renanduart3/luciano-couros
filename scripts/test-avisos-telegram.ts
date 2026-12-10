@@ -1,6 +1,6 @@
 // Seleção dos avisos de cobrança e fluxo completo pelo Telegram, com a API do Telegram simulada.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
@@ -284,7 +284,9 @@ try {
   assert.equal(new Set(linhas.map(l => l.lote)).size, 1);
   assert.match(linhas[1].resumo, /A compensar: cheque 000123/);
   assert.ok(queryOne("SELECT 1 FROM auditoria WHERE acao='automacao_execucao_manual'"));
-  assert.match((await api("/")).historico[0].resumo, /•/);
+  const ultima = (await api("/")).historico[0];
+  assert.deepEqual(ultima.clientes.map((c: any) => c.cliente), ["Alfa Couros", "Gama Bolsas"]);
+  assert.match(ultima.clientes[0].resumo, /•/);
 
   // Sem duplicar no mesmo dia, nem pela rotina nem por nova execução manual.
   const total = enviados().length;
@@ -299,6 +301,39 @@ try {
   assert.equal((await api("/executar", "POST")).lotes, 1);
   assert.match(enviados().at(-1).corpo.text, /Vendedor A · 1 cliente\n\nDELTA ARREIOS/);
 
+  // Base de demonstração: a rotina também envia, para testes, com a mensagem marcada como teste.
+  const modoDemo = path.join(process.env.DATA_DIR!, "mock_config.json");
+  writeFileSync(modoDemo, JSON.stringify({ mockEnabled: true }));
+  execute("INSERT INTO clientes (id,nome) VALUES ('cli-5','Epsilon Selas')");
+  vale("cli-5", diasAtras(30), 40);
+  await api("/clientes/cli-5", "PUT", { destinatarios: ["vend-a"] });
+  assert.equal((await api("/executar", "POST")).lotes, 1);
+  assert.match(enviados().at(-1).corpo.text, /^TESTE · base de demonstração[^\n]*\n\nAvisos de cobrança[\s\S]*EPSILON SELAS/);
+  writeFileSync(modoDemo, JSON.stringify({ mockEnabled: false }));
+
+  // Histórico: só as 10 mensagens mais recentes; fora delas fica só o necessário para as regras.
+  {
+    const salvo = queryAll<any>("SELECT * FROM automacao_envios");
+    execute("DELETE FROM automacao_envios");
+    for (let i = 30; i >= 1; i--)
+      execute("INSERT INTO automacao_envios(dia,clienteId,vendedorId,canal,estado,lote,resumo) VALUES(?,?,?,'telegram',?,?,'• texto')",
+        [diasAtras(i + 1), i % 2 ? "cli-1" : "cli-3", "vend-a", i === 30 ? "conferir" : "enviado", "lote-" + i]);
+    // Desligado no meio de um envio: na volta vira "conferir" e não trava o cliente nos dias seguintes.
+    execute("INSERT INTO automacao_envios(dia,clienteId,vendedorId,canal,estado,lote,resumo) VALUES(?,'cli-4','vend-a','telegram','em envio','lote-caiu','• texto')", [diasAtras(1)]);
+    await executarAutomacao();
+    const restantes = queryAll<any>("SELECT clienteId,estado,lote,resumo FROM automacao_envios ORDER BY id");
+    const historico = (await api("/")).historico;
+    assert.equal(historico.length, 11, "10 recentes + 1 aguardando conferência");
+    assert.equal(historico.find((m: any) => m.clientes[0].cliente === "Delta Arreios").estado, "conferir");
+    assert.ok(historico.some((m: any) => m.estado === "conferir" && m.clientes[0].resumo), "conferência antiga continua com o texto");
+    assert.equal(restantes.length, 11, "nada além das mensagens da tela é necessário aqui");
+    assert.ok(restantes.filter(r => !["lote-caiu", "lote-30"].includes(r.lote)).every(r => Number(r.lote.slice(5)) <= 9));
+    // Envio incerto segura só o próprio dia: Delta volta a ser avisado hoje.
+    assert.equal((await api("/previa")).find((p: any) => p.vendedorId === "vend-a").clientes.some((c: any) => c.cliente === "Delta Arreios"), true);
+    execute("DELETE FROM automacao_envios");
+    for (const r of salvo) execute(`INSERT INTO automacao_envios(${Object.keys(r).join(",")}) VALUES(${Object.keys(r).map(() => "?").join(",")})`, Object.values(r));
+  }
+
   // Falha definitiva do Telegram fica registrada no lote e não é reenviada sozinha.
   execute("DELETE FROM automacao_envios");
   const fetchTelegram = globalThis.fetch;
@@ -307,7 +342,7 @@ try {
   await api("/executar", "POST");
   globalThis.fetch = fetchTelegram;
   const falhas = queryAll<any>("SELECT estado,detalhe FROM automacao_envios");
-  assert.ok(falhas.length === 3 && falhas.every(f => f.estado === "falhou" && /Iniciar/.test(f.detalhe)));
+  assert.ok(falhas.length === 4 && falhas.every(f => f.estado === "falhou" && /Iniciar/.test(f.detalhe)));
 
   // Sem token, o Telegram fica indisponível e nada é registrado.
   execute("DELETE FROM automacao_envios");

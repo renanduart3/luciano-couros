@@ -270,6 +270,7 @@ export function AutomacaoView({ clienteId }: { clienteId?: string }) {
   const [responsaveisInfo, setResponsaveisInfo] = useState<SituacaoResponsaveis>();
   const [teste, setTeste] = useState("");
   const [previa, setPrevia] = useState<ResumoPrevia[]>();
+  const [mensagemAberta, setMensagemAberta] = useState<number>();
   const [alterado, setAlterado] = useState(false);
   const [area, setArea] = useState<"geral" | "teste">("geral");
   const [falhou, setFalhou] = useState(false);
@@ -401,7 +402,7 @@ export function AutomacaoView({ clienteId }: { clienteId?: string }) {
         acoes={painel.demonstracao && (
           <span className="inline-flex items-center gap-1">
             <Etiqueta cor="ambar">Base de demonstração</Etiqueta>
-            <InfoTip texto="Na base de demonstração só o teste de envio funciona. A rotina diária e o Executar agora ficam parados para não mandar dados fictícios aos vendedores." />
+            <InfoTip texto="Base de teste: a rotina diária e o Executar agora enviam normalmente, com clientes fictícios, e a mensagem chega marcada como TESTE. Configurações, responsáveis e histórico daqui não valem para a base normal." />
           </span>
         )}>
         <div className="flex flex-wrap items-end gap-6">
@@ -535,8 +536,8 @@ export function AutomacaoView({ clienteId }: { clienteId?: string }) {
             <span className="mx-1 hidden h-8 w-px bg-slate-200 sm:block" />
             <button type="button" className={botaoSecundario} disabled={alterado}
               onClick={() => agir(async () => setPrevia(await chamar<ResumoPrevia[]>("/previa")), "teste")}>Ver prévia de hoje</button>
-            <button type="button" className={botaoSecundario} disabled={alterado || !central.ativo || painel.demonstracao}
-              title={painel.demonstracao ? "Indisponível na base de demonstração" : !central.ativo ? "Ligue o envio automático" : undefined} onClick={() => {
+            <button type="button" className={botaoSecundario} disabled={alterado || !central.ativo}
+              title={!central.ativo ? "Ligue o envio automático" : undefined} onClick={() => {
               if (!confirm("Enviar agora os avisos de hoje aos responsáveis? Quem já recebeu hoje não recebe de novo.")) return;
               void agir(async () => {
                 const r = await chamar<{ lotes: number; painel: PainelAutomacao }>("/executar", "POST");
@@ -575,23 +576,31 @@ export function AutomacaoView({ clienteId }: { clienteId?: string }) {
         </div>
       </Cartao>
 
-      <Cartao icone={<History size={18} />} titulo="Últimos envios"
+      <Cartao icone={<History size={18} />} titulo="Últimas mensagens"
+        ajuda={<InfoTip texto="Mostra as 10 mensagens mais recentes; as antigas saem da lista sozinhas. Mensagens que precisam de conferência ficam até você resolver." />}
         acoes={<button type="button" className={botaoSecundario} disabled={alterado}
           onClick={() => agir(async () => setPainel(await chamar<PainelAutomacao>("")))}>Atualizar</button>}>
-        {!painel.historico?.length ? <p className="text-sm text-slate-500">Nenhum envio automático registrado.</p> : (
+        {!painel.historico?.length ? <p className="text-sm text-slate-500">Nenhuma mensagem automática enviada ainda.</p> : (
           <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-left">
-                <tr>{["Dia", "Cliente", "Para", "Canal", "Situação", ""].map((t, i) => <th key={i} className={rotulo + " px-3 py-2"}>{t}</th>)}</tr>
+                <tr>{["Dia", "Para", "Clientes", "Canal", "Situação", ""].map((t, i) => <th key={i} className={rotulo + " px-3 py-2"}>{t}</th>)}</tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {painel.historico.map((h) => (
-                  <tr key={h.id}>
+                  <React.Fragment key={h.id}>
+                  <tr>
                     <td className="whitespace-nowrap px-3 py-2">{h.dia.split("-").reverse().join("/")}</td>
-                    <td className="px-3 py-2">
-                      <span className="inline-flex items-center gap-1">{h.cliente}{h.resumo && <InfoTip texto={h.resumo} />}</span>
-                    </td>
                     <td className="px-3 py-2">{h.vendedor}</td>
+                    <td className="px-3 py-2">
+                      <span className="inline-flex items-center gap-1">
+                        {h.clientes.length === 1 ? h.clientes[0].cliente : `${h.clientes.length} clientes`}
+                        <button type="button" className="inline-flex items-center text-slate-500 hover:text-slate-900" aria-expanded={mensagemAberta === h.id}
+                          aria-label={mensagemAberta === h.id ? "Esconder mensagem" : "Ver mensagem"} onClick={() => setMensagemAberta(atual => atual === h.id ? undefined : h.id)}>
+                          <ChevronDown size={15} className={mensagemAberta === h.id ? "rotate-180" : ""} />
+                        </button>
+                      </span>
+                    </td>
                     <td className="px-3 py-2"><span className="inline-flex items-center gap-1 text-slate-600">{icones[h.canal]} {nomes[h.canal]}</span></td>
                     <td className="px-3 py-2">
                       <span className="inline-flex items-center gap-1">
@@ -612,6 +621,14 @@ export function AutomacaoView({ clienteId }: { clienteId?: string }) {
                       )}
                     </td>
                   </tr>
+                  {mensagemAberta === h.id && (
+                    <tr className="bg-slate-50">
+                      <td colSpan={6} className="px-3 py-2">
+                        <pre className="whitespace-pre-wrap font-sans text-xs text-slate-700">{h.clientes.map(c => c.resumo ? `${c.cliente.toUpperCase()}\n${c.resumo}` : c.cliente).join("\n\n")}</pre>
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 ))}
               </tbody>
             </table>

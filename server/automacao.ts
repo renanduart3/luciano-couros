@@ -259,13 +259,18 @@ function situacaoResponsaveis() {
     WHERE v.status='pendente' AND v.deletedAt IS NULL AND c.ativo=1 AND c.deletedAt IS NULL
     GROUP BY c.id HAVING SUM(v.saldoRestante) > 0.005 ORDER BY c.nome`,
   );
-  const semResponsavel = clientes
-    .filter(c => !responsaveis(c.clienteId).some(id => ativos.has(id)))
-    .map(c => {
-      const vendedor = c.ultimoVendedor ? ativos.get(c.ultimoVendedor) : undefined;
-      return { clienteId: c.clienteId, cliente: c.cliente, saldo: Number(c.saldo), sugerido: vendedor ? { id: vendedor.id, nome: vendedor.nome } : undefined };
-    });
-  return { comSaldo: clientes.length, semResponsavel };
+  const todos = clientes.map(c => {
+    const vendedor = c.ultimoVendedor ? ativos.get(c.ultimoVendedor) : undefined;
+    return {
+      clienteId: c.clienteId, cliente: c.cliente, saldo: Number(c.saldo),
+      responsaveis: [...new Set(responsaveis(c.clienteId))].filter(id => ativos.has(id)),
+      sugerido: vendedor ? { id: vendedor.id, nome: vendedor.nome } : undefined,
+    };
+  });
+  const semResponsavel = todos
+    .filter(c => !c.responsaveis.length)
+    .map(({ clienteId, cliente, saldo, sugerido }) => ({ clienteId, cliente, saldo, sugerido }));
+  return { comSaldo: clientes.length, semResponsavel, clientes: todos };
 }
 const somarDias = (dia: string, n: number) => new Date(Date.parse(dia) + n * 86400000).toISOString().slice(0, 10);
 const HORIZONTE_AGENDA = 30;
@@ -573,6 +578,28 @@ export function rotasAutomacao() {
     }
   });
   router.get("/responsaveis", (_req, res) => res.json(situacaoResponsaveis()));
+  // Grava de uma vez os responsáveis de vários clientes (a lista de cada cliente substitui a anterior).
+  router.put("/responsaveis", (req, res) => {
+    const dados = z.object({
+      atribuicoes: z.array(z.object({ clienteId: z.string().min(1), responsaveis: z.array(z.string().min(1)).max(50) })).min(1).max(5000),
+    }).safeParse(req.body);
+    if (!dados.success) return res.status(400).json({ error: "Escolha ao menos um cliente." });
+    const ativos = new Set(usuariosAtivos().map(p => p.id));
+    const atribuicoes = dados.data.atribuicoes;
+    if (atribuicoes.some(a => a.responsaveis.some(id => !ativos.has(id))))
+      return res.status(409).json({ error: "A lista de usuários ativos mudou. Reabra a aba." });
+    const existentes = new Set(
+      queryAll<{ id: string }>("SELECT id FROM clientes WHERE deletedAt IS NULL AND id IN (SELECT value FROM json_each(?))",
+        [JSON.stringify(atribuicoes.map(a => a.clienteId))]).map(c => c.id),
+    );
+    if (atribuicoes.some(a => !existentes.has(a.clienteId)))
+      return res.status(404).json({ error: "Algum cliente não existe mais. Atualize a lista." });
+    runInTransaction(() => {
+      for (const a of atribuicoes) gravar("destinatarios/" + a.clienteId, [...new Set(a.responsaveis)]);
+      auditar("automacao_responsaveis_lote", { clientes: atribuicoes });
+    });
+    res.json({ aplicados: atribuicoes.length, ...situacaoResponsaveis() });
+  });
   // Preenche só os clientes com saldo e sem responsável, usando o vendedor da venda mais recente.
   router.post("/responsaveis/sugerir", (_req, res) => {
     const { semResponsavel } = situacaoResponsaveis();

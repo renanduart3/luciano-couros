@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CalendarClock, Check, RotateCcw } from "lucide-react";
+import { AlertTriangle, CalendarClock, Check, RotateCcw, Users } from "lucide-react";
 import { handleResponse } from "../lib/api";
 import { InfoTip } from "./InfoTip";
 import { Cartao, Etiqueta, botaoPrimario, botaoSecundario, campoBase, rotulo } from "./automacaoUi";
-import { formatCurrency as moeda } from "../lib/utils";
-import type { AgendaAutomacao, ProximoEnvio, SituacaoEnvio, SituacaoResponsaveis } from "../lib/regrasAutomacao";
+import { ResponsaveisEmLote } from "./ResponsaveisEmLote";
+import type { AgendaAutomacao, Destinatario, ProximoEnvio, SituacaoEnvio, SituacaoResponsaveis } from "../lib/regrasAutomacao";
 
 const chamar = <T,>(rota: string, method = "GET", dados?: unknown) =>
   fetch("/api/automacao" + rota, {
@@ -70,8 +70,10 @@ function Periodicidade({ item, aoSalvar }: { item: ProximoEnvio; aoSalvar: (valo
  * O que vai sair e quando: um item por cliente e responsável, agrupado por dia.
  * Mostra se a rotina está viva e se algo que já devia ter saído ainda está pendente.
  */
-export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarResponsaveis }: {
+export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarResponsaveis, pessoas }: {
   icone: React.ReactNode;
+  /** Usuários ativos que podem ser responsáveis. */
+  pessoas: Destinatario[];
   /** Há alterações não salvas nas regras: a agenda mostra o que está salvo. */
   alterado: boolean;
   responsaveisInfo?: SituacaoResponsaveis;
@@ -81,7 +83,7 @@ export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarRespo
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
   const [dias, setDias] = useState(7);
-  const [ocupado, setOcupado] = useState(false);
+  const [editandoResponsaveis, setEditandoResponsaveis] = useState(false);
   const carregar = useCallback(() => {
     chamar<AgendaAutomacao>("/agenda").then((a) => { setAgenda(a); setErro(""); }).catch((e) => setErro(e.message));
   }, []);
@@ -103,7 +105,6 @@ export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarRespo
   }
 
   const semResponsavel = responsaveisInfo?.semResponsavel ?? [];
-  const sugeridos = semResponsavel.filter((c) => c.sugerido).length;
   const pendentesHoje = agenda?.itens.filter((i) => i.dia === agenda.hoje && ["saindo", "aguardando canal", "sem destino", "desligado"].includes(i.situacao)) ?? [];
   const passouHorario = !!agenda && agenda.hora >= agenda.horario;
   const conferir = agenda?.itens.filter((i) => i.situacao === "conferir" || i.situacao === "falhou") ?? [];
@@ -153,26 +154,24 @@ export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarRespo
               <span><b>{conferir.length} {conferir.length === 1 ? "envio de hoje precisa" : "envios de hoje precisam"} de conferência</b> e {conferir.length === 1 ? "segura o cliente" : "seguram os clientes"} até você resolver em Últimas mensagens (abaixo).</span>
             </p>
           )}
-          {semResponsavel.length > 0 && (
-            <div className="flex flex-wrap items-center gap-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
+          {editandoResponsaveis && responsaveisInfo ? (
+            <ResponsaveisEmLote info={responsaveisInfo} pessoas={pessoas} aoFechar={() => setEditandoResponsaveis(false)}
+              aoSalvar={(r) => {
+                aoMudarResponsaveis(r);
+                setAviso(`Responsáveis salvos em ${r.aplicados} ${r.aplicados === 1 ? "cliente" : "clientes"}.`);
+                carregar();
+              }} />
+          ) : responsaveisInfo && responsaveisInfo.comSaldo > 0 && (
+            <div className={`flex flex-wrap items-center gap-3 rounded-xl p-3 text-sm ${semResponsavel.length ? "bg-amber-50 text-amber-900" : "bg-slate-50 text-slate-700"}`}>
               <span>
-                <b>{semResponsavel.length}</b> {semResponsavel.length === 1 ? "cliente com saldo está" : "clientes com saldo estão"} sem responsável e não {semResponsavel.length === 1 ? "aparece" : "aparecem"} aqui
-                <InfoTip texto={semResponsavel.slice(0, 15).map((c) => `${c.cliente} (${moeda(c.saldo)})${c.sugerido ? " → " + c.sugerido.nome : ""}`).join(" · ") + (semResponsavel.length > 15 ? " …" : "")} />
+                {semResponsavel.length
+                  ? <><b>{semResponsavel.length}</b> {semResponsavel.length === 1 ? "cliente com saldo está" : "clientes com saldo estão"} sem responsável e não {semResponsavel.length === 1 ? "aparece" : "aparecem"} aqui.</>
+                  : <>Todos os {responsaveisInfo.comSaldo} clientes com saldo têm responsável.</>}
               </span>
-              {sugeridos > 0 && (
-                <button type="button" className={botaoPrimario + " ml-auto"} disabled={ocupado} onClick={async () => {
-                  if (!confirm(`Definir o vendedor da última venda como responsável de ${sugeridos} ${sugeridos === 1 ? "cliente" : "clientes"}? Clientes que já têm responsável não mudam.`)) return;
-                  setOcupado(true);
-                  try {
-                    const r = await chamar<SituacaoResponsaveis & { aplicados: number }>("/responsaveis/sugerir", "POST");
-                    aoMudarResponsaveis(r);
-                    setAviso(`Responsável definido em ${r.aplicados} ${r.aplicados === 1 ? "cliente" : "clientes"}.`);
-                    carregar();
-                  } catch (e) {
-                    setAviso(e instanceof Error ? e.message : "Falha ao aplicar.");
-                  } finally { setOcupado(false); }
-                }}>Usar vendedor da última venda</button>
-              )}
+              <button type="button" className={(semResponsavel.length ? botaoPrimario : botaoSecundario) + " ml-auto"}
+                onClick={() => { setAviso(""); setEditandoResponsaveis(true); }}>
+                <Users size={14} /> {semResponsavel.length ? "Escolher responsáveis" : "Mudar responsáveis"}
+              </button>
             </div>
           )}
           {alterado && <p className="text-xs text-amber-700">Há alterações não salvas: a agenda mostra as regras salvas.</p>}

@@ -471,7 +471,7 @@ export function AutomacaoView({ clienteId }: { clienteId?: string }) {
         </div>
       </Cartao>
 
-      <ProximosEnvios icone={numero(3, clientesOk)} alterado={alterado}
+      <ProximosEnvios icone={numero(3, clientesOk)} alterado={alterado} pessoas={pessoas}
         responsaveisInfo={responsaveisInfo} aoMudarResponsaveis={setResponsaveisInfo} />
 
       <Cartao icone={numero(4, true)} titulo="O que enviar (padrão para todos os clientes)"

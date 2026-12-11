@@ -97,6 +97,8 @@ export interface TelegramSituacao {
 export interface SituacaoResponsaveis {
   comSaldo: number;
   semResponsavel: { clienteId: string; cliente: string; saldo: number; sugerido?: { id: string; nome: string } }[];
+  /** Todos os clientes com saldo, com os responsáveis atuais (só usuários ativos). */
+  clientes: { clienteId: string; cliente: string; saldo: number; responsaveis: string[]; sugerido?: { id: string; nome: string } }[];
 }
 export interface ResumoPrevia {
   vendedorId: string;

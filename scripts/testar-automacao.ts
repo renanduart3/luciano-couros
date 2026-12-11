@@ -218,6 +218,18 @@ try {
   agenda = await api(ficha + "/periodicidade", "PUT", { periodicidade: null });
   assert.deepEqual((await api(ficha)).excecoes, { atraso: 39 });
   assert.equal(doCliente(agenda).seguinte, emDias(7));
+  // Responsáveis em lote: substitui a lista de cada cliente; recusa usuário inativo e cliente inexistente.
+  let lote = await api("/responsaveis", "PUT", { atribuicoes: [{ clienteId: "cliente-test", responsaveis: ["usuario_admin", "vend-test", "vend-test"] }] });
+  assert.equal(lote.aplicados, 1);
+  assert.deepEqual(lote.clientes.find((c: { clienteId: string }) => c.clienteId === "cliente-test").responsaveis, ["usuario_admin", "vend-test"]);
+  assert.deepEqual((await api(ficha)).destinatarios, ["usuario_admin", "vend-test"]);
+  const recusa = (dados: unknown) => fetchLocal(base + "/responsaveis", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(dados) });
+  assert.equal((await recusa({ atribuicoes: [{ clienteId: "cliente-test", responsaveis: ["ninguem"] }] })).status, 409);
+  assert.equal((await recusa({ atribuicoes: [{ clienteId: "nao-existe", responsaveis: [] }] })).status, 404);
+  assert.equal((await recusa({ atribuicoes: [] })).status, 400);
+  lote = await api("/responsaveis", "PUT", { atribuicoes: [{ clienteId: "cliente-test", responsaveis: ["vend-test"] }] });
+  assert.deepEqual(lote.semResponsavel, []);
+  assert.ok(queryOne("SELECT 1 FROM auditoria WHERE acao='automacao_responsaveis_lote'"));
   execute("UPDATE vale_parcelas SET status='paga',saldo=0");
   assert.equal((await api("/previa")).length, 0);
   assert.equal((await api("/agenda")).itens.length, 0);

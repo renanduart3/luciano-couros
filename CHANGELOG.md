@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 1.51.2 — 11/12/2026
+
+- Automação de cobrança › Próximos envios: botão **Escolher responsáveis** para definir quem cuida de vários clientes de uma vez. Mostre só os sem responsável ou todos com saldo, busque pelo nome, marque os clientes e escolha a pessoa: **Definir como único**, **Adicionar** ou **Tirar**.
+- **Vendedor da última venda** continua disponível, mas agora só nos clientes marcados, e dá para trocar a sugestão por qualquer outra pessoa antes de salvar.
+- Cada cliente da lista também aceita adicionar ou tirar responsáveis um a um. Nada muda até clicar em **Salvar responsáveis**.
+
 ## 1.51.1 — 11/12/2026
 
 - Automação de cobrança: o passo 3 agora é **Próximos envios**. Mostra, dia a dia, quem vai receber o quê nos próximos 7, 14 ou 30 dias, com o último aviso de cada cliente.

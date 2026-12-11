@@ -3,8 +3,8 @@ import { BellRing, Check, ChevronDown, Copy, History, ListChecks, Loader2, Messa
 import { handleResponse } from "../lib/api";
 import { ConexaoTelegram, chamarTelegram } from "./ConexaoTelegram";
 import { InfoTip } from "./InfoTip";
+import { ProximosEnvios } from "./ProximosEnvios";
 import { Cartao, Etiqueta, Interruptor, Selecao, botaoPrimario, botaoSecundario, campo, campoBase, rotulo } from "./automacaoUi";
-import { formatCurrency as moeda } from "../lib/utils";
 import {
   ajudaRegras, camposRegras, type Canal, type Destinatario, type PainelAutomacao, type Regras,
   type ResumoPrevia, type SituacaoResponsaveis, type TelegramSituacao,
@@ -471,48 +471,8 @@ export function AutomacaoView({ clienteId }: { clienteId?: string }) {
         </div>
       </Cartao>
 
-      <Cartao icone={numero(3, clientesOk)} titulo="Clientes e responsáveis"
-        ajuda={<InfoTip texto="Cada cliente com saldo precisa de pelo menos um responsável para ser cobrado. Para escolher outro ou mais de um, abra a ficha do cliente → Automação de cobrança." />}
-        acoes={responsaveisInfo && <Etiqueta cor={responsaveisInfo.semResponsavel.length ? "ambar" : "verde"}>
-          {responsaveisInfo.comSaldo} com saldo · {responsaveisInfo.semResponsavel.length} sem responsável
-        </Etiqueta>}>
-        {!responsaveisInfo ? <p className="text-sm text-slate-500">Carregando clientes…</p>
-          : responsaveisInfo.comSaldo === 0 ? <p className="text-sm text-slate-500">Nenhum cliente com saldo em aberto.</p>
-          : responsaveisInfo.semResponsavel.length === 0 ? <p className="text-sm text-emerald-800">Todos os clientes com saldo têm responsável.</p>
-          : (() => {
-            const sugeridos = responsaveisInfo.semResponsavel.filter((c) => c.sugerido).length;
-            return (
-              <div className="space-y-3">
-                {sugeridos > 0 && (
-                  <div className="flex flex-wrap items-center gap-3 rounded-xl bg-emerald-50 p-3">
-                    <p className="text-sm text-emerald-900">
-                      <b>{sugeridos}</b> {sugeridos === 1 ? "cliente pode receber" : "clientes podem receber"} como responsável o vendedor da última venda.
-                    </p>
-                    <button type="button" className={botaoPrimario + " ml-auto"} onClick={() => {
-                      if (!confirm(`Definir o vendedor da última venda como responsável de ${sugeridos} ${sugeridos === 1 ? "cliente" : "clientes"}? Clientes que já têm responsável não mudam.`)) return;
-                      void agir(async () => {
-                        const r = await chamar<SituacaoResponsaveis & { aplicados: number }>("/responsaveis/sugerir", "POST");
-                        setResponsaveisInfo(r);
-                        setMensagem(`Responsável definido em ${r.aplicados} ${r.aplicados === 1 ? "cliente" : "clientes"}.`);
-                      });
-                    }}>Aplicar sugestão</button>
-                  </div>
-                )}
-                <ul className="max-h-60 divide-y divide-slate-100 overflow-auto rounded-xl border border-slate-200 text-sm">
-                  {responsaveisInfo.semResponsavel.map((c) => (
-                    <li key={c.clienteId} className="flex flex-wrap items-center gap-2 px-3 py-2">
-                      <span className="font-medium text-slate-900">{c.cliente}</span>
-                      <span className="text-slate-500">{moeda(c.saldo)}</span>
-                      <span className="ml-auto text-xs text-slate-500">
-                        {c.sugerido ? <>Sugestão: <b>{c.sugerido.nome}</b></> : "Sem vendedor nas vendas: escolha na ficha"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })()}
-      </Cartao>
+      <ProximosEnvios icone={numero(3, clientesOk)} alterado={alterado}
+        responsaveisInfo={responsaveisInfo} aoMudarResponsaveis={setResponsaveisInfo} />
 
       <Cartao icone={numero(4, true)} titulo="O que enviar (padrão para todos os clientes)"
         ajuda={<InfoTip texto="Marque o que vai para o vendedor e de quanto em quanto tempo. Na ficha de um cliente dá para escolher diferente só para ele." />}>

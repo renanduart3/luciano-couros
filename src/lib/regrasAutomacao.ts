@@ -105,3 +105,43 @@ export interface ResumoPrevia {
   clientes: { cliente: string; total: string; motivos: string[]; situacao: string }[];
   mensagem: string;
 }
+
+/** Situação de um próximo envio no painel. */
+export type SituacaoEnvio =
+  | "enviado" // já saiu hoje
+  | "conferir" // saiu sem confirmação: segura o cliente hoje até alguém conferir
+  | "falhou"
+  | "saindo" // passou do horário: sai no próximo ciclo (até 1 minuto)
+  | "agendado"
+  | "aguardando canal" // passou do horário, mas o Telegram não responde (internet ou bot)
+  | "sem destino" // responsável sem Telegram vinculado
+  | "desligado"; // envio automático desligado
+export interface ProximoEnvio {
+  clienteId: string;
+  cliente: string;
+  pessoaId: string;
+  pessoa: string;
+  /** Dia previsto (AAAA-MM-DD). */
+  dia: string;
+  situacao: SituacaoEnvio;
+  motivos: string[];
+  periodicidade: number;
+  /** A periodicidade foi escolhida só para este cliente. */
+  periodicidadePropria: boolean;
+  ultimoEnvio?: string;
+  /** Deveria ter saído antes (computador desligado, sem internet): sai assim que possível. */
+  atrasadoDesde?: string;
+  /** Para quem já recebeu hoje: o envio seguinte previsto. */
+  seguinte?: string;
+}
+export interface AgendaAutomacao {
+  hoje: string;
+  hora: string;
+  horario: string;
+  ativo: boolean;
+  ligadoDesde: string;
+  ultimaVerificacao: string;
+  canalFora: string;
+  horizonte: number;
+  itens: ProximoEnvio[];
+}

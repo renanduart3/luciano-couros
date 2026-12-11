@@ -87,8 +87,33 @@ export class FalhaCanal extends Error {
   constructor(
     mensagem: string,
     public incerta = false,
+    /** A conexão nem chegou a abrir (sem internet, DNS fora): com certeza nada foi entregue. */
+    public semConexao = false,
   ) {
     super(mensagem);
+  }
+}
+// Erros de quando a conexão nem abriu: comuns logo após ligar o computador, antes da rede subir.
+const ERROS_SEM_CONEXAO = new Set([
+  "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN", "UND_ERR_CONNECT_TIMEOUT",
+]);
+function codigoErro(e: unknown): string {
+  const causa = (e as { cause?: { code?: string; cause?: { code?: string } } })?.cause;
+  return causa?.code ?? causa?.cause?.code ?? "";
+}
+let telegramConfirmadoEm = 0;
+/**
+ * Confere se o Telegram responde antes de registrar um envio (getMe não envia nada).
+ * Sem internet, o envio espera o próximo ciclo em vez de virar "conferir" e segurar o cliente o dia todo.
+ */
+export async function telegramNoAr(): Promise<string | undefined> {
+  if (Date.now() - telegramConfirmadoEm < 60_000) return undefined;
+  try {
+    await chamada(urlTelegram("getMe"), { method: "GET", signal: AbortSignal.timeout(15000) }, false);
+    telegramConfirmadoEm = Date.now();
+    return undefined;
+  } catch (e) {
+    return e instanceof FalhaCanal ? e.message : "O Telegram não respondeu.";
   }
 }
 
@@ -147,8 +172,10 @@ export async function enviarTextoTelegram(destino: string, texto: string) {
 async function chamada(url: string, opcoes: RequestInit, envio: boolean) {
   let resposta: Response;
   try {
-    resposta = await fetch(url, { ...opcoes, signal: AbortSignal.timeout(30000) });
-  } catch {
+    resposta = await fetch(url, { signal: AbortSignal.timeout(30000), ...opcoes });
+  } catch (e) {
+    if (ERROS_SEM_CONEXAO.has(codigoErro(e)))
+      throw new FalhaCanal("Sem internet ou o Telegram está fora do ar. O envio será tentado de novo.", false, true);
     throw new FalhaCanal("Sem confirmação de conexão com o canal.", envio);
   }
   if (resposta.status === 401) throw new FalhaCanal("Token do bot do Telegram recusado. Confira o token.");

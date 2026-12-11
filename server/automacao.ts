@@ -16,14 +16,16 @@ import {
 } from "../src/lib/regrasAutomacao.js";
 import {
   enviarArquivo, enviarTextoTelegram, FalhaCanal, formatoTokenTelegram, gravarTokenTelegram, identificarBot,
-  lerMensagensBot, nomeBotSalvo, origemTokenTelegram, relatorioPdf, removerTokenTelegram, tokenTelegram,
+  lerMensagensBot, nomeBotSalvo, origemTokenTelegram, relatorioPdf, removerTokenTelegram, telegramNoAr, tokenTelegram,
 } from "./canaisAutomacao.js";
 import {
-  linhasAviso, mensagemVendedor, motivosAviso, selecionarAvisos,
+  diasEntre, linhasAviso, mensagemVendedor, motivosAviso, selecionarAvisos,
   type AvisoCliente, type ContaCliente, type OrdemAberta, type ParcelaAberta, type TituloAberto,
 } from "./avisosCobranca.js";
 import { whatsapp } from "./whatsapp.js";
-import type { Canal, MensagemEnviada, ResumoPrevia, TelegramSituacao } from "../src/lib/regrasAutomacao.js";
+import type {
+  AgendaAutomacao, Canal, MensagemEnviada, ProximoEnvio, ResumoPrevia, SituacaoEnvio, TelegramSituacao,
+} from "../src/lib/regrasAutomacao.js";
 
 // ~7,5 MB de PNG; o parser JSON da rota aceita 12 MB.
 const MAX_IMAGEM_BASE64 = 10_000_000;
@@ -220,6 +222,10 @@ async function alertarQuedaWhatsApp(cfg: Central) {
     ).catch(() => undefined);
 }
 let trabalhando = false;
+// Sinais de vida da rotina, mostrados no painel de próximos envios.
+const ligadoDesde = new Date().toISOString();
+let ultimaVerificacao = "";
+let canalFora = "";
 /** Telegram recebe texto; WhatsApp recebe o mesmo conteúdo em PDF. */
 async function enviarResumo(canal: Canal, destino: string, mensagem: string, clientes: number) {
   if (canal === "telegram") return enviarTextoTelegram(destino, mensagem);
@@ -261,12 +267,102 @@ function situacaoResponsaveis() {
     });
   return { comSaldo: clientes.length, semResponsavel };
 }
+const somarDias = (dia: string, n: number) => new Date(Date.parse(dia) + n * 86400000).toISOString().slice(0, 10);
+const HORIZONTE_AGENDA = 30;
+/**
+ * Próximo envio de cada cliente para cada responsável, simulando as regras dia a dia com os saldos de hoje
+ * (pagamentos futuros podem tirar o cliente da lista). Usa as mesmas regras e a mesma periodicidade da rotina.
+ */
+function agenda(): AgendaAutomacao {
+  const cfg = central();
+  const { dia: hoje, hora } = relogio();
+  const pessoas = new Map(usuariosAtivos().map(p => [p.id, p]));
+  const dados = { parcelas: parcelas(), titulos: titulosAbertos(), contas: contasClientes(), ordens: ordensAbertas() };
+  const cacheExcecoes = new Map<string, Partial<Regras>>();
+  const excecoesDe = (id: string) => {
+    if (!cacheExcecoes.has(id)) cacheExcecoes.set(id, excecoes(id));
+    return cacheExcecoes.get(id)!;
+  };
+  const avisosPorDia: Map<string, AvisoCliente>[] = [];
+  for (let d = 0; d <= HORIZONTE_AGENDA; d++) {
+    const dia = somarDias(hoje, d);
+    const lista = selecionarAvisos(dados.parcelas, dados.titulos, dia, cfg.regras, excecoesDe, id => dados.contas.get(id), dados.ordens);
+    avisosPorDia.push(new Map(lista.map(a => [a.clienteId, a])));
+  }
+  const ultimos = new Map(
+    queryAll<{ clienteId: string; vendedorId: string; dia: string }>(
+      "SELECT clienteId, vendedorId, MAX(dia) dia FROM automacao_envios WHERE estado='enviado' AND dia<? GROUP BY clienteId, vendedorId",
+      [hoje],
+    ).map(r => [r.clienteId + "|" + r.vendedorId, r.dia]),
+  );
+  const deHoje = new Map(
+    queryAll<{ clienteId: string; vendedorId: string; estado: string }>(
+      "SELECT clienteId, vendedorId, estado FROM automacao_envios WHERE dia=?", [hoje],
+    ).map(r => [r.clienteId + "|" + r.vendedorId, r.estado]),
+  );
+  // Clientes que aparecem em algum dia do horizonte, com os responsáveis ativos.
+  const clientes = new Map<string, string>();
+  for (const dia of avisosPorDia) for (const a of dia.values()) clientes.set(a.clienteId, a.cliente);
+  const itens: ProximoEnvio[] = [];
+  for (const [clienteId, cliente] of clientes) {
+    const proprias = excecoesDe(clienteId);
+    const periodicidade = proprias.periodicidade ?? cfg.regras.periodicidade;
+    for (const pessoaId of new Set(responsaveis(clienteId))) {
+      const pessoa = pessoas.get(pessoaId);
+      if (!pessoa) continue;
+      const chave = clienteId + "|" + pessoaId;
+      const estadoHoje = deHoje.get(chave);
+      let ultimo = ultimos.get(chave);
+      // Primeiro dia em que o cliente entra nas regras e o intervalo desde o último envio já passou.
+      const proximo = (inicio: number) => {
+        for (let d = inicio; d <= HORIZONTE_AGENDA; d++) {
+          const dia = somarDias(hoje, d);
+          if (ultimo && diasEntre(ultimo, dia) < periodicidade) continue;
+          const aviso = avisosPorDia[d].get(clienteId);
+          if (aviso) return { dia, aviso };
+        }
+      };
+      const base = { clienteId, cliente, pessoaId, pessoa: pessoa.nome, periodicidade, periodicidadePropria: proprias.periodicidade !== undefined };
+      if (estadoHoje) {
+        // Já há registro hoje: enviado, aguardando conferência ou com falha.
+        const aviso = avisosPorDia[0].get(clienteId);
+        const ultimoAnterior = ultimo;
+        ultimo = hoje;
+        itens.push({
+          ...base, dia: hoje, motivos: aviso ? motivosAviso(aviso) : [], ultimoEnvio: ultimoAnterior,
+          situacao: estadoHoje === "enviado" ? "enviado" : estadoHoje === "falhou" ? "falhou" : "conferir",
+          seguinte: estadoHoje === "enviado" ? proximo(1)?.dia : undefined,
+        });
+        continue;
+      }
+      const achado = proximo(0);
+      if (!achado) continue;
+      const ehHoje = achado.dia === hoje;
+      const previsto = ultimo ? somarDias(ultimo, periodicidade) : undefined;
+      const situacao: SituacaoEnvio = !cfg.ativo ? "desligado"
+        : !pessoa[cfg.canal] ? "sem destino"
+        : !ehHoje || hora < cfg.horario ? "agendado"
+        : !canalDisponivel(cfg, pessoa) || canalFora ? "aguardando canal"
+        : "saindo";
+      itens.push({
+        ...base, dia: achado.dia, situacao, motivos: motivosAviso(achado.aviso), ultimoEnvio: ultimo,
+        atrasadoDesde: ehHoje && previsto && previsto < hoje ? previsto : undefined,
+      });
+    }
+  }
+  itens.sort((a, b) => a.dia.localeCompare(b.dia) || a.cliente.localeCompare(b.cliente, "pt-BR") || a.pessoa.localeCompare(b.pessoa, "pt-BR"));
+  return {
+    hoje, hora, horario: cfg.horario, ativo: cfg.ativo, ligadoDesde, ultimaVerificacao, canalFora,
+    horizonte: HORIZONTE_AGENDA, itens,
+  };
+}
 export async function executarAutomacao({ ignorarHorario = false } = {}) {
   if (trabalhando) return;
   trabalhando = true;
   // Na base de demonstração a rotina também roda, para testes; a mensagem sai marcada como teste.
   const demonstracao = isMockModeEnabled();
   try {
+    ultimaVerificacao = new Date().toISOString();
     // Fora de um envio, nada pode estar "em envio": o sistema foi desligado ou caiu no meio do envio anterior.
     execute(`UPDATE automacao_envios SET estado='conferir',
       detalhe='O sistema foi desligado durante o envio. Confira no celular se a mensagem chegou.' WHERE estado='em envio'`);
@@ -284,6 +380,11 @@ export async function executarAutomacao({ ignorarHorario = false } = {}) {
       if (!avisos.length) continue;
       // Trocou de base no meio do ciclo: para e recomeça no próximo, já na base certa.
       if (isMockModeEnabled() !== demonstracao) return;
+      // Logo após ligar o computador a internet pode ainda não ter subido: espera em vez de registrar falha.
+      if (canal === "telegram") {
+        canalFora = (await telegramNoAr()) ?? "";
+        if (canalFora) return;
+      }
       const lote = randomUUID();
       // Uma linha por cliente: a chave (dia, cliente, vendedor) impede repetir o aviso no mesmo dia.
       const registrados = runInTransaction(() =>
@@ -301,6 +402,12 @@ export async function executarAutomacao({ ignorarHorario = false } = {}) {
         await enviarResumo(canal, pessoa[canal], demonstracao ? "TESTE · base de demonstração (clientes fictícios)\n\n" + mensagem : mensagem, registrados.length);
         atualizar.run("enviado", "", lote);
       } catch (e) {
+        if (e instanceof FalhaCanal && e.semConexao) {
+          // Nada saiu: apaga o registro para o próximo ciclo tentar de novo no mesmo dia.
+          db.prepare("DELETE FROM automacao_envios WHERE lote=?").run(lote);
+          canalFora = e.message;
+          return;
+        }
         atualizar.run(
           e instanceof FalhaCanal && !e.incerta ? "falhou" : "conferir",
           e instanceof FalhaCanal ? e.message : "Confira o recebimento antes de repetir.",
@@ -383,6 +490,18 @@ export function rotasAutomacao() {
     });
     res.json(ficha(req.params.id));
   });
+  // Muda só a periodicidade do cliente, preservando as outras escolhas da ficha. null volta ao padrão geral.
+  router.put("/clientes/:id/periodicidade", (req, res) => {
+    const dados = z.object({ periodicidade: regrasSchema.shape.periodicidade.nullable() }).safeParse(req.body);
+    if (!dados.success) return res.status(400).json({ error: "Use um número de dias entre 1 e 365." });
+    const atuais = excecoes(req.params.id);
+    const { periodicidade: _anterior, ...outras } = atuais;
+    const novas = dados.data.periodicidade === null ? outras : { ...atuais, periodicidade: dados.data.periodicidade };
+    gravar("cliente/" + req.params.id, novas);
+    auditar("automacao_periodicidade_cliente", { clienteId: req.params.id, periodicidade: dados.data.periodicidade });
+    res.json(agenda());
+  });
+  router.get("/agenda", (_req, res) => res.json(agenda()));
   router.get("/previa", (_req, res) => {
     const c = central(),
       { dia } = relogio();

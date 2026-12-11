@@ -26,7 +26,7 @@ A tela Configurações → Automação segue quatro passos, com o andamento no t
 
 1. **Bot:** no Telegram, @BotFather → `/newbot` → nome → usuário terminado em `bot`. Cole o token e clique em **Salvar token** (fica só no servidor). Feito uma vez.
 2. **Vendedores:** clique em **Convidar** na linha da pessoa. Ela aponta a câmera do celular para o QR, abre no Telegram e toca em **Iniciar**. O vínculo aparece sozinho, sem clicar em nada. Se ela não estiver na loja, use **Copiar link** e mande. O chat não é editável; **Desvincular** pede confirmação.
-3. **Clientes:** a lista mostra quem tem saldo e está sem responsável. **Aplicar sugestão** coloca o vendedor da última venda como responsável (só nos clientes sem ninguém). Para outro ou mais de um, use a ficha do cliente → Automação de cobrança.
+3. **Próximos envios:** mostra, dia a dia, quem vai receber o quê nos próximos 7, 14 ou 30 dias, calculado com os saldos de hoje e as mesmas regras da rotina. Cada linha tem o último aviso e a periodicidade do cliente, que dá para mudar ali mesmo (o ícone de voltar devolve ao padrão geral). No topo aparecem: se a rotina está ativa e quando verificou pela última vez, desde quando o sistema está ligado, os envios de hoje que ainda não saíram e o motivo, e os clientes com saldo sem responsável (**Usar vendedor da última venda** preenche só esses).
 4. **Regras:** valem para todos; personalize na ficha quando precisar. Depois, ligue o **Envio automático** e salve.
 
 O WhatsApp está desativado na tela por enquanto; o código continua no sistema para voltar no futuro.
@@ -46,7 +46,9 @@ Todo dia, a partir do horário escolhido, a rotina do servidor monta **uma mensa
 
 ## Regras e retomada
 
-**Computador desligado:** os avisos só saem com o sistema ligado e com internet. O serviço inicia junto com o Windows, sem precisar entrar no usuário. Ao voltar, a rotina olha os saldos de hoje e manda um aviso só, sem acumular os dias em que ficou desligado. Se já passou do horário, o aviso sai em até 1 minuto. Um envio interrompido pelo desligamento vira "conferir" e segura o cliente só naquele dia.
+**Computador desligado:** os avisos só saem com o sistema ligado e com internet. O serviço inicia junto com o Windows, sem precisar entrar no usuário. Ao voltar, a rotina olha os saldos de hoje e manda um aviso só, sem acumular os dias em que ficou desligado. Se já passou do horário, o aviso sai em até 1 minuto. No painel Próximos envios, quem ficou para trás aparece em hoje com a etiqueta "previsto dd/mm". A periodicidade conta a partir do dia em que o aviso realmente saiu.
+
+**Sem internet logo após ligar:** antes de enviar, a rotina confere se o Telegram responde. Se a rede ainda não subiu, nada é registrado e o envio é tentado de novo a cada minuto, no mesmo dia, até sair. Só um envio que pode ter chegado (resposta perdida no meio) vira "conferir"; esse segura o cliente só naquele dia.
 
 **Últimas mensagens:** a tela mostra as 10 mensagens mais recentes, uma linha por mensagem, com a seta para ver o texto. As antigas saem sozinhas. O banco guarda só o necessário para as regras: o último aviso de cada cliente para cada responsável. Mensagens aguardando conferência continuam na lista até serem resolvidas.
 

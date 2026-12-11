@@ -176,8 +176,51 @@ try {
   assert.ok(queryOne("SELECT 1 FROM auditoria WHERE acao='automacao_telegram_desvinculo'"));
   assert.equal((await fetchLocal(base + "/telegram/vinculo/vend-test", { method: "DELETE" })).status, 404);
   assert.equal(desvinculado.demonstracao, false);
+  // Agenda: quem já recebeu hoje aparece como enviado, com o próximo previsto pela periodicidade.
+  vincular("vend-test", "12345");
+  const hoje = diasAtras(0);
+  const emDias = (n: number) => diasAtras(-n);
+  const doCliente = (ag: { itens: { clienteId: string }[] }) => ag.itens.find((i) => i.clienteId === "cliente-test") as Record<string, unknown>;
+  let agenda = await api("/agenda");
+  assert.equal(doCliente(agenda).situacao, "enviado");
+  assert.equal(doCliente(agenda).seguinte, emDias(7));
+  assert.equal(doCliente(agenda).periodicidadePropria, false);
+  // Periodicidade só deste cliente: muda a previsão e preserva as outras escolhas da ficha.
+  await api(ficha, "PUT", { atraso: 39 });
+  agenda = await api(ficha + "/periodicidade", "PUT", { periodicidade: 2 });
+  assert.equal(doCliente(agenda).seguinte, emDias(2));
+  assert.deepEqual((await api(ficha)).excecoes, { atraso: 39, periodicidade: 2 });
+  // Computador desligado no dia previsto: o envio aparece hoje, marcado com o dia em que deveria ter saído.
+  execute("DELETE FROM automacao_envios");
+  execute("INSERT INTO automacao_envios(dia,clienteId,vendedorId,canal,estado) VALUES(?,'cliente-test','vend-test','telegram','enviado')", [diasAtras(5)]);
+  agenda = await api("/agenda");
+  assert.equal(doCliente(agenda).dia, hoje);
+  assert.equal(doCliente(agenda).situacao, "saindo");
+  assert.equal(doCliente(agenda).atrasadoDesde, diasAtras(3));
+  // Sem internet logo após ligar: nada é registrado (não vira "conferir") e o envio sai quando a rede volta.
+  await api("/", "PUT", { central: { ...cfg, canal: "telegram", reserva: false }, vendedores: destinos });
+  const fetchSimulado = globalThis.fetch;
+  globalThis.fetch = async () => { throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } }); };
+  for (const espera of [0, 61_000]) {
+    // Uma vez com a confirmação recente do Telegram e outra já vencida (checagem antes de enviar).
+    const agora = Date.now;
+    Date.now = () => agora() + espera;
+    try { await executarAutomacao(); } finally { Date.now = agora; }
+    assert.equal(queryOne<{ n: number }>("SELECT count(*) n FROM automacao_envios WHERE dia=?", [hoje]).n, 0);
+  }
+  agenda = await api("/agenda");
+  assert.equal(doCliente(agenda).situacao, "aguardando canal");
+  assert.match(agenda.canalFora, /internet/);
+  globalThis.fetch = fetchSimulado;
+  await executarAutomacao();
+  assert.equal(queryOne<{ estado: string }>("SELECT estado FROM automacao_envios WHERE dia=?", [hoje]).estado, "enviado");
+  assert.equal((await api("/agenda")).canalFora, "");
+  agenda = await api(ficha + "/periodicidade", "PUT", { periodicidade: null });
+  assert.deepEqual((await api(ficha)).excecoes, { atraso: 39 });
+  assert.equal(doCliente(agenda).seguinte, emDias(7));
   execute("UPDATE vale_parcelas SET status='paga',saldo=0");
   assert.equal((await api("/previa")).length, 0);
+  assert.equal((await api("/agenda")).itens.length, 0);
   console.log(
     "OK: herança, remoção de exceções, atraso estrito, saldo mínimo, periodicidade, PDF, imagem, destinos, baixas, canal reserva e aviso de queda.",
   );

@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 1.51.1 — 11/12/2026
+
+- Automação de cobrança: o passo 3 agora é **Próximos envios**. Mostra, dia a dia, quem vai receber o quê nos próximos 7, 14 ou 30 dias, com o último aviso de cada cliente.
+- No topo do painel: se a rotina está rodando e quando verificou pela última vez, desde quando o sistema está ligado e quais envios de hoje ainda não saíram, com o motivo.
+- Computador desligado no dia previsto: o cliente aparece em hoje com a etiqueta **previsto dd/mm** e o aviso sai assim que o sistema liga.
+- **Periodicidade por cliente** direto na lista: mude os dias e confirme com Enter; o ícone de voltar devolve ao padrão geral. As outras escolhas da ficha não mudam.
+- Sem internet logo após ligar o computador: o envio espera a conexão e é tentado de novo a cada minuto, em vez de virar "conferir" e travar o cliente o dia todo.
+
 ## 1.51.0 — 11/12/2026
 
 - Relatórios › **Vales**: ao escolher um cliente, aparece o relatório no formato da planilha: **vale anterior**, vales do período e **total vales** de um lado; **cheques** e **duplicatas** a vencer do outro.

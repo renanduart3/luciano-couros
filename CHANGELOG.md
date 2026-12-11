@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 1.51.0 — 11/12/2026
+
+- Relatórios › **Vales**: ao escolher um cliente, aparece o relatório no formato da planilha: **vale anterior**, vales do período e **total vales** de um lado; **cheques** e **duplicatas** a vencer do outro.
+- Logo abaixo, o que precisa de atenção: saldo **em aberto sem cobertura**, vales que parecem pagos mas dependem de **títulos a compensar**, títulos **vencidos sem compensar** e **recusados**.
+- Sub-aba **Vales**: mostra quanto de cada vale foi pago em dinheiro/pix/cartão, em cheque e em boleto, e o que ainda falta compensar. A seta abre os cheques e boletos daquele vale.
+- Sub-aba **Cheques e boletos**: todos os títulos do cliente, do emitente ou de terceiros, com vencimento, situação e quais vales e ordens cada um pagou. Dá para filtrar e agrupar por mês de vencimento.
+- Botão **Imprimir relatório** imprime tudo junto.
+
 ## 1.50.4 — 10/12/2026
 
 - Automação de cobrança: **Últimas mensagens** mostra uma linha por mensagem enviada, só as 10 mais recentes; a seta ao lado dos clientes mostra o texto. As antigas saem sozinhas e o banco não cresce com o tempo. Mensagens que precisam de conferência ficam na lista até serem resolvidas.

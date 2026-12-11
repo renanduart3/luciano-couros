@@ -5,6 +5,7 @@ import { ajustarPlanilhasAoLimite, rotasPlanilhas } from "./server/planilhas.js"
 import { anexarFinanceiroVales, pagamentosConfirmadosSql } from "./server/posicaoFinanceira.js";
 import { totalItemVenda, totaisVenda, validarTotalEsperado } from "./src/lib/totaisVenda.js";
 import { valorItemRelatorioSql } from "./server/valorItemRelatorio.js";
+import { relatorioValesCliente } from "./server/relatorioValesCliente.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import path from "path";
 import fs from "fs";
@@ -6945,6 +6946,20 @@ app.get("/api/relatorios/materiais-clientes", (req, res) => {
     });
   } catch (error: any) {
     res.status(error.statusCode || 500).json({ error: error.message });
+  }
+});
+
+app.get("/api/relatorios/vales-cliente", (req, res) => {
+  try {
+    executarProgramacaoFinanceira();
+    const clienteId = String(req.query.clienteId || "");
+    if (!clienteId) return res.status(400).json({ error: "Selecione o cliente para ver o relatório de vales." });
+    const data = (v: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : undefined;
+    const relatorio = relatorioValesCliente(clienteId, data(req.query.startDate), data(req.query.endDate), dataHojeLocal());
+    if (!relatorio) return res.status(404).json({ error: "Cliente não encontrado." });
+    res.json(relatorio);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
   }
 });
 

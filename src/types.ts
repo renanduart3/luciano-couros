@@ -756,3 +756,68 @@ export interface DashboardStats {
   }>;
   ultimas_vendas: Venda[];
 }
+
+export type SituacaoTituloRelatorio = "a_vencer" | "vencido" | "compensado" | "recusado";
+export type SituacaoValeRelatorio = "quitado" | "quitado_a_compensar" | "parcial" | "em_aberto" | "vencido";
+
+export interface TituloRelatorioVale {
+  id: string;
+  tipo: string;
+  especie: "cheque" | "boleto";
+  deTerceiro: boolean;
+  titular: string;
+  documentoTitular: string;
+  banco: string;
+  numero: string;
+  valor: number;
+  vencimento: string;
+  dataRecebimento: string;
+  dataCompensacao: string | null;
+  status: string;
+  situacao: SituacaoTituloRelatorio;
+  motivo: string;
+  diasParaVencer: number;
+  vales: Array<{ vendaId: string; numeroSequencial: number | null; valor: number }>;
+  ordens: Array<{ ordemId: string; numeroSequencial: number }>;
+}
+
+export interface ValeRelatorioCliente {
+  id: string;
+  numeroSequencial: number;
+  data: string;
+  vencimento: string;
+  valor: number;
+  recebidoOutros: number;
+  emCheque: number;
+  emBoleto: number;
+  aCompensar: number;
+  recusado: number;
+  saldoAberto: number;
+  situacao: SituacaoValeRelatorio;
+  diasAtraso: number;
+  titulos: Array<{ id: string; especie: "cheque" | "boleto"; deTerceiro: boolean; numero: string; titular: string; vencimento: string; situacao: SituacaoTituloRelatorio; valorNoVale: number }>;
+}
+
+export interface RelatorioValesCliente {
+  cliente: { id: string; nome: string; documento?: string; telefone?: string };
+  periodo: { inicio: string | null; fim: string | null };
+  hoje: string;
+  resumo: {
+    valeAnterior: number;
+    valesPeriodo: Array<{ id: string; numeroSequencial: number; data: string; valor: number; saldoAberto: number }>;
+    totalVales: number;
+    emitidoNoPeriodo: number;
+    aVencerCheques: number;
+    aVencerBoletos: number;
+    aVencerTerceiros: number;
+    totalAVencer: number;
+    vencidosSemCompensar: number;
+    recusados: number;
+    compensadosPeriodo: number;
+    saldoSemCobertura: number;
+    saldoVencido: number;
+    cobertoATitulos: number;
+  };
+  vales: ValeRelatorioCliente[];
+  titulos: TituloRelatorioVale[];
+}

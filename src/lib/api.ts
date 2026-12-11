@@ -1,5 +1,5 @@
 import {
-  Planilha, PlanilhaResumo, Cliente, Fornecedor, FornecedorProduto, Produto, ProdutoHabitual, OrcamentoPadraoClienteItem, Venda, Orcamento, Pagamento, Compra, OrcamentoCompra, PagamentoCompra, DashboardStats, Config, SegurancaStatus, SystemInfo, CarteiraCliente, CarteiraResumo, UsuarioSistema, AuthStatus, OrdemCobranca, PagamentoGerenciavel, ChequeGerencial, TituloRecebimento, ComprovanteRecebimento
+  Planilha, PlanilhaResumo, Cliente, Fornecedor, FornecedorProduto, Produto, ProdutoHabitual, OrcamentoPadraoClienteItem, Venda, Orcamento, Pagamento, Compra, OrcamentoCompra, PagamentoCompra, DashboardStats, Config, SegurancaStatus, SystemInfo, CarteiraCliente, CarteiraResumo, UsuarioSistema, AuthStatus, OrdemCobranca, PagamentoGerenciavel, ChequeGerencial, TituloRecebimento, ComprovanteRecebimento, RelatorioValesCliente
 } from "../types";
 
 const API_BASE = "/api";
@@ -703,6 +703,11 @@ export const api = {
       if (v) params.append(k, v);
     });
     return fetch(`${API_BASE}/relatorios?${params.toString()}`).then(r => handleResponse<any>(r));
+  },
+  getRelatorioValesCliente: (filters: { clienteId: string; startDate?: string; endDate?: string }) => {
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(([k, v]) => { if (v) params.append(k, v); });
+    return fetch(`${API_BASE}/relatorios/vales-cliente?${params.toString()}`).then(r => handleResponse<RelatorioValesCliente>(r));
   },
   getRelatorioConsumoMateriais: (filters: {
     startDate?: string;

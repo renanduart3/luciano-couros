@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## 1.52.0 — 12/12/2026
+
+- Venda, orçamento e compra: o produto escolhido entra sempre **no topo da lista**. As listas carregadas e a busca de produtos mostram primeiro o que o cliente mais compra, depois em ordem alfabética.
+- Compras: a **compra começa vazia**. Use **Carregar últimas 5 compras** para trazer os itens. A forma padrão agora é **Vale — pagar depois**.
+- Compras: o **orçamento novo já vem com os produtos que você costuma comprar** do fornecedor. O que não for pedir é só excluir.
+- Compras: dá para **editar compra já finalizada**, inclusive o valor pago e a forma. Editar também aparece na aba Vales e nos detalhes da compra.
+- Compras: nova **Gestão de pagamentos**, no mesmo formato do recebimento de vales. Lance um ou vários pagamentos (PIX, dinheiro, boleto, cheque…) para uma compra ou para vários vales selecionados. O gerente pode excluir um pagamento lançado errado.
+- Ordem de cobrança: o quadro dos vales abre **ordenado pela data de emissão**. As colunas continuam ordenáveis.
+- Automação de cobrança: **dias da semana do contato** (ex.: terça e quinta), no padrão geral ou na ficha do cliente. Nova opção **Vales em aberto**: lista cada vale com a data de emissão, o saldo e há quantos dias está vencido, com o total em aberto e o vencido.
+
 ## 1.51.2 — 11/12/2026
 
 - Automação de cobrança › Próximos envios: botão **Escolher responsáveis** para definir quem cuida de vários clientes de uma vez. Mostre só os sem responsável ou todos com saldo, busque pelo nome, marque os clientes e escolha a pessoa: **Definir como único**, **Adicionar** ou **Tirar**.

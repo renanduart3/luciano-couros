@@ -23,8 +23,9 @@ export function CobrancaValesModal({ clienteId, clienteNome, vales, onClose, onS
   const [error, setError] = useState("");
   const [ordem, setOrdem] = useState<OrdemCobranca | null>(null);
   const total = vales.reduce((s, v) => s + Number(v.saldoRestante), 0);
-  // Clique na coluna: primeiro do maior para o menor; clicando de novo, inverte.
-  const [ordenacao, setOrdenacao] = useState<{ coluna: ColunaOrdem; desc: boolean }>({ coluna: "saldo", desc: true });
+  // Abre pela data de emissão (do mais antigo ao mais novo). Clique na coluna:
+  // primeiro do maior para o menor; clicando de novo, inverte.
+  const [ordenacao, setOrdenacao] = useState<{ coluna: ColunaOrdem; desc: boolean }>({ coluna: "emissao", desc: false });
   const valesOrdenados = [...vales].sort((a, b) => {
     const comparacao = ordenacao.coluna === "vale" ? Number(a.numeroSequencial) - Number(b.numeroSequencial)
       : ordenacao.coluna === "emissao" ? String(a.data).localeCompare(String(b.data))

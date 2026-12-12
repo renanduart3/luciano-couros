@@ -1,6 +1,6 @@
 // Seleção dos avisos de cobrança. Funções puras: recebem as linhas já lidas
 // do banco e as regras de cada cliente; não consultam o banco nem enviam nada.
-import type { Regras } from "../src/lib/regrasAutomacao.js";
+import { diaDaSemana, type Regras } from "../src/lib/regrasAutomacao.js";
 
 export interface ParcelaAberta {
   clienteId: string;
@@ -17,6 +17,15 @@ export interface TituloAberto {
   numero: string;
   vencimento: string;
   valor: number;
+}
+/** Vale com saldo em aberto: emissão e o vencimento mais antigo ainda pendente. */
+export interface ValeAberto {
+  clienteId: string;
+  cliente: string;
+  vale: number;
+  emissao: string;
+  saldo: number;
+  vencimento: string | null;
 }
 /** Números oficiais do cliente, calculados como na ficha (saldo dos vales pendentes e bônus). */
 export interface ContaCliente {
@@ -50,6 +59,10 @@ export interface AvisoCliente {
   enviarOrdens: boolean;
   /** Parcelas + ordens não somam o saldo devedor: o vendedor é avisado para conferir. */
   divergente: boolean;
+  /** Vales em aberto do cliente, do mais antigo para o mais novo. */
+  vales: ValeAberto[];
+  /** Os vales em aberto fazem parte do que foi escolhido para enviar. */
+  enviarVales: boolean;
 }
 
 export const diasEntre = (inicio: string, fim: string) => Math.round((Date.parse(fim) - Date.parse(inicio)) / 86400000);
@@ -63,7 +76,9 @@ const centavos = (valor: number) => Math.round(valor * 100);
  * - aVencer: vencimento de hoje até `aVencer` dias (0 desliga);
  * - titulos: cheques/duplicatas aguardando compensação até `titulos` dias, inclusive já vencidos (0 desliga);
  * - ordens (1/0): ordens de cobrança em aberto;
- * - limite: saldo devedor (o mesmo da ficha) acima de `limite` (0 desliga).
+ * - limite: saldo devedor (o mesmo da ficha) acima de `limite` (0 desliga);
+ * - vales (1/0): todos os vales em aberto, com emissão e dias de atraso.
+ * Com `diasSemana` preenchido, o cliente só entra nos dias da semana marcados.
  */
 export function selecionarAvisos(
   parcelas: ParcelaAberta[],
@@ -73,6 +88,7 @@ export function selecionarAvisos(
   individuais: (clienteId: string) => Partial<Regras>,
   contas: (clienteId: string) => ContaCliente | undefined = () => undefined,
   ordens: OrdemAberta[] = [],
+  vales: ValeAberto[] = [],
 ): AvisoCliente[] {
   const avisos = new Map<string, AvisoCliente>();
   const aviso = (clienteId: string, cliente: string) => {
@@ -82,6 +98,7 @@ export function selecionarAvisos(
         clienteId, cliente, regras: { ...padrao, ...individuais(clienteId) },
         vencidas: [], aVencer: [], titulos: [], centavosVencidos: 0, centavosAberto: 0, acimaDoLimite: false,
         centavosDevedor: 0, centavosBonus: 0, ordens: [], enviarOrdens: false, divergente: false,
+        vales: [], enviarVales: false,
       };
       avisos.set(clienteId, atual);
     }
@@ -103,12 +120,19 @@ export function selecionarAvisos(
     if (!(o.saldo > 0.005)) continue;
     aviso(o.clienteId, o.cliente).ordens.push({ numero: o.numero, centavos: centavos(o.saldo), vencimento: o.vencimento });
   }
+  for (const v of vales) {
+    if (!(v.saldo > 0.005)) continue;
+    aviso(v.clienteId, v.cliente).vales.push(v);
+  }
   for (const t of titulos) {
     const a = aviso(t.clienteId, t.cliente);
     if (a.regras.titulos > 0 && diasEntre(dia, t.vencimento) <= a.regras.titulos) a.titulos.push(t);
   }
   const resultado: AvisoCliente[] = [];
+  const semana = diaDaSemana(dia);
   for (const a of avisos.values()) {
+    // Contato em dias fixos da semana: fora deles o cliente não entra.
+    if (a.regras.diasSemana?.length && !a.regras.diasSemana.includes(semana)) continue;
     if (a.centavosVencidos < centavos(a.regras.minimo)) {
       a.vencidas = [];
       a.centavosVencidos = 0;
@@ -120,7 +144,9 @@ export function selecionarAvisos(
     a.divergente = !!conta && Math.abs(a.centavosAberto + centavosOrdens - a.centavosDevedor) > 1;
     a.acimaDoLimite = a.regras.limite > 0 && a.centavosDevedor > centavos(a.regras.limite);
     a.enviarOrdens = !!a.regras.ordens && a.ordens.length > 0;
-    if (a.vencidas.length || a.aVencer.length || a.titulos.length || a.enviarOrdens || a.acimaDoLimite) resultado.push(a);
+    a.vales.sort((x, y) => x.emissao.localeCompare(y.emissao) || x.vale - y.vale);
+    a.enviarVales = !!a.regras.vales && a.vales.length > 0;
+    if (a.vencidas.length || a.aVencer.length || a.titulos.length || a.enviarOrdens || a.acimaDoLimite || a.enviarVales) resultado.push(a);
   }
   return resultado.sort((x, y) => x.cliente.localeCompare(y.cliente, "pt-BR"));
 }
@@ -129,8 +155,12 @@ const moeda = (valorCentavos: number) =>
   (valorCentavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const data = (iso: string) => iso.split("-").reverse().join("/");
 
+/** Dias de atraso do vale no dia (0 se não venceu ou não tem vencimento). */
+export const atrasoVale = (v: ValeAberto, dia: string) => (v.vencimento ? Math.max(0, diasEntre(v.vencimento, dia)) : 0);
+
 export function motivosAviso(a: AvisoCliente) {
   const motivos: string[] = [];
+  if (a.enviarVales) motivos.push(a.vales.length + (a.vales.length > 1 ? " vales" : " vale") + " em aberto");
   if (a.vencidas.length) motivos.push("Vencido " + moeda(a.centavosVencidos));
   if (a.aVencer.length) motivos.push(a.aVencer.length + " a vencer");
   if (a.titulos.length) motivos.push(a.titulos.length + (a.titulos.length > 1 ? " títulos" : " título") + " a compensar");
@@ -141,6 +171,20 @@ export function motivosAviso(a: AvisoCliente) {
 
 export function linhasAviso(a: AvisoCliente, dia: string) {
   const linhas: string[] = [];
+  if (a.enviarVales) {
+    let centavosAbertos = 0;
+    let centavosVencidosVales = 0;
+    for (const v of a.vales) {
+      const atraso = atrasoVale(v, dia);
+      centavosAbertos += centavos(v.saldo);
+      if (atraso > 0) centavosVencidosVales += centavos(v.saldo);
+      const situacao = atraso > 0 ? `vencido há ${atraso} ${atraso === 1 ? "dia" : "dias"}`
+        : v.vencimento ? (v.vencimento === dia ? "vence hoje" : `vence ${data(v.vencimento)}`)
+        : "sem vencimento";
+      linhas.push(`• Vale #${v.vale} · emitido em ${data(v.emissao)} · ${moeda(centavos(v.saldo))} · ${situacao}`);
+    }
+    linhas.push(`Total em aberto: ${moeda(centavosAbertos)}` + (centavosVencidosVales ? ` · vencido: ${moeda(centavosVencidosVales)}` : ""));
+  }
   for (const p of a.vencidas)
     linhas.push(`• Vencida: vale #${p.vale} parc. ${p.parcela} · ${data(p.vencimento)} (${diasEntre(p.vencimento, dia)} dias) · ${moeda(centavos(p.saldo))}`);
   for (const p of a.aVencer) {
@@ -153,6 +197,8 @@ export function linhasAviso(a: AvisoCliente, dia: string) {
     linhas.push(`• A compensar: ${t.tipo} ${t.numero} · ${data(t.vencimento)} (${quando}) · ${moeda(centavos(t.valor))}`);
   }
   for (const o of a.ordens) {
+    // Com os vales listados, os vales das ordens já aparecem acima.
+    if (!a.enviarOrdens && a.enviarVales) continue;
     if (!a.enviarOrdens) {
       // Só informa, para o saldo devedor fechar com a ficha.
       linhas.push(`• Em ordem de cobrança #${o.numero}: ${moeda(o.centavos)}`);

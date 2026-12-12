@@ -11,6 +11,8 @@ import { Pagination, paginate } from "./Pagination";
 import { useConfirmacao } from "./ConfirmacaoDialog";
 import { OrcamentoCompraComprovante } from "./OrcamentoCompraComprovante";
 import { useEhGerente } from "../auth/AuthContext";
+import { ordenarPorFrequencia } from "../lib/ordenarItens";
+import { PagamentoComprasModal, rotuloFormaCompra } from "./PagamentoComprasModal";
 
 type ItemRascunho = {
   produtoId: string;
@@ -34,10 +36,12 @@ const numeroBR = (valor: number) => String(valor).replace(".", ",");
 const PAGE_SIZE = 10;
 
 function SeletorProduto({
-  produtos, associados, bloqueados, onAdicionar, fornecedorReferencia, cor = "blue"
+  produtos, associados, bloqueados, onAdicionar, fornecedorReferencia, frequencia, cor = "blue"
 }: {
   produtos: ProdutoSelecionavel[];
   fornecedorReferencia?: string;
+  /** Quantas compras deste fornecedor tiveram o produto: os mais comprados aparecem primeiro. */
+  frequencia: Map<string, number>;
   associados: Set<string>;
   bloqueados: Set<string>;
   onAdicionar: (produto: ProdutoSelecionavel) => void;
@@ -46,9 +50,9 @@ function SeletorProduto({
   const [busca, setBusca] = useState("");
   const [aberto, setAberto] = useState(false);
   const termo = busca.trim().toLocaleLowerCase("pt-BR");
-  const resultados = produtos.filter((produto) => !bloqueados.has(produto.id) && (
+  const resultados = ordenarPorFrequencia(produtos.filter((produto) => !bloqueados.has(produto.id) && (
     !termo || produto.nome.toLocaleLowerCase("pt-BR").includes(termo) || (produto.codigo || "").toLocaleLowerCase("pt-BR").includes(termo)
-  )).slice(0, 15);
+  )), (produto) => frequencia.get(produto.id), (produto) => produto.nome).slice(0, 15);
   const foco = cor === "amber" ? "focus:border-amber-500" : "focus:border-blue-600";
   const hover = cor === "amber" ? "hover:bg-amber-50" : "hover:bg-blue-50";
 
@@ -136,16 +140,18 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
   const [compraData, setCompraData] = useState(hoje());
   const [compraDesconto, setCompraDesconto] = useState("0");
   const [valorPago, setValorPago] = useState("0");
-  const [formaPagamento, setFormaPagamento] = useState("pix");
-  const [vencimento, setVencimento] = useState("");
+  // Compra entra como Vale (pagar depois) por padrão.
+  const [formaPagamento, setFormaPagamento] = useState("vale");
+  const [vencimento, setVencimento] = useState(() => emDias(30));
   const [compraObservacao, setCompraObservacao] = useState("");
   const [compraEmEdicao, setCompraEmEdicao] = useState<Compra | null>(null);
   const [compraDetalhe, setCompraDetalhe] = useState<Compra | null>(null);
-  const [pagandoId, setPagandoId] = useState<string | null>(null);
-  const [pagamentoValor, setPagamentoValor] = useState("");
-  const [pagamentoForma, setPagamentoForma] = useState("pix");
+  const [pagando, setPagando] = useState<Compra[] | null>(null);
+  const [valesSelecionados, setValesSelecionados] = useState<string[]>([]);
 
   const associados = useMemo(() => new Set(catalogo.map((item) => item.produtoId)), [catalogo]);
+  const frequencia = useMemo(() => new Map(catalogo.map((item) => [item.produtoId, Number(item.comprasRealizadas || 0)])), [catalogo]);
+  const ordenarItens = (items: ItemRascunho[]) => ordenarPorFrequencia(items, (item) => frequencia.get(item.produtoId), (item) => item.nome);
   const produtosFornecedor = useMemo<ProdutoSelecionavel[]>(() => catalogo.map(item => ({
     id: item.produtoId,
     nome: item.produtoNome || "Produto",
@@ -237,9 +243,17 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
         });
       }
     }
-    return [...unicos.values()];
-  }, [ultimasCincoComprasFornecedor, produtosCompra, associados]);
-  const compraItems = rascunhoCompra ?? itensRecentes;
+    return ordenarItens([...unicos.values()]);
+  }, [ultimasCincoComprasFornecedor, produtosCompra, associados, frequencia]);
+  // A compra começa vazia: os itens das últimas compras só entram quando pedidos.
+  const compraItems = rascunhoCompra ?? [];
+
+  // Novo orçamento já vem com os produtos que a loja costuma comprar deste fornecedor;
+  // o que não for pedir desta vez é só excluir da lista.
+  const itensHabituaisOrcamento = () => {
+    const comprados = produtosFornecedor.filter((produto) => (frequencia.get(produto.id) || 0) > 0);
+    return ordenarItens((comprados.length ? comprados : produtosFornecedor).map(itemDoProduto));
+  };
 
   const itensDoOrcamento = (orcamento: OrcamentoCompra, catalogoAtual = catalogo) => {
     const idsHabituais = new Set(catalogoAtual.map((item) => item.produtoId));
@@ -249,9 +263,11 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
     }));
   };
 
+  // Itens sem quantidade (os habituais ainda não pedidos) não contam como alteração.
   const assinaturaFormulario = (dados: { titulo: string; data: string; validade: string; desconto: string; observacao: string; items: ItemRascunho[] }) =>
     JSON.stringify([dados.titulo.trim(), dados.data, dados.validade, parseBrazilianNumber(dados.desconto), dados.observacao.trim(),
-      dados.items.map(item => [item.produtoId, parseBrazilianNumber(item.quantidade), parseBrazilianNumber(item.custo)])]);
+      dados.items.filter(item => parseBrazilianNumber(item.quantidade) > 0)
+        .map(item => [item.produtoId, parseBrazilianNumber(item.quantidade), parseBrazilianNumber(item.custo)])]);
   const preencherFormulario = (dados: { atual: OrcamentoCompra | null; titulo: string; data: string; validade: string; desconto: string; observacao: string; items: ItemRascunho[] }) => {
     setOrcamentoAtual(dados.atual);
     setOrcamentoTitulo(dados.titulo);
@@ -266,7 +282,7 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
     atual: orcamento, titulo: orcamento.titulo || "", data: orcamento.data, validade: orcamento.validade || "",
     desconto: numeroBR(Number(orcamento.desconto)), observacao: orcamento.observacao || "", items: itensDoOrcamento(orcamento)
   });
-  const limparOrcamento = () => preencherFormulario({ atual: null, titulo: "", data: hoje(), validade: emDias(7), desconto: "0", observacao: "", items: [] });
+  const limparOrcamento = (items: ItemRascunho[] = []) => preencherFormulario({ atual: null, titulo: "", data: hoje(), validade: emDias(7), desconto: "0", observacao: "", items });
   const formularioAlterado = editorAberto && assinaturaFormulario({
     titulo: orcamentoTitulo, data: orcamentoData, validade, desconto: orcamentoDesconto, observacao: orcamentoObservacao, items: orcamentoItems
   }) !== orcamentoSalvoAssinatura;
@@ -278,7 +294,7 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
   });
   const novoOrcamento = async () => {
     if (!await podeDescartarEdicao()) return;
-    limparOrcamento(); setEditorAberto(true); setMensagem(null);
+    limparOrcamento(itensHabituaisOrcamento()); setEditorAberto(true); setMensagem(null);
   };
   const abrirOrcamento = async (orcamento: OrcamentoCompra) => {
     if (orcamento.id !== orcamentoAtual?.id && !await podeDescartarEdicao()) return;
@@ -298,7 +314,7 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
 
   const atualizarItens = (destino: "orcamento" | "compra", alterar: (items: ItemRascunho[]) => ItemRascunho[]) => {
     if (destino === "orcamento") setOrcamentoItems(alterar);
-    else setRascunhoCompra(atuais => alterar(atuais ?? itensRecentes));
+    else setRascunhoCompra(atuais => alterar(atuais ?? []));
   };
 
   const atualizarItem = (destino: "orcamento" | "compra", produtoId: string, campo: "quantidade" | "custo", valor: string) => {
@@ -306,7 +322,8 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
   };
 
   const adicionarItem = (destino: "orcamento" | "compra", produto: ProdutoSelecionavel) => {
-    atualizarItens(destino, atuais => atuais.some(item => item.produtoId === produto.id) ? atuais : [...atuais, itemDoProduto(produto)]);
+    // O produto escolhido entra sempre no topo da lista.
+    atualizarItens(destino, atuais => atuais.some(item => item.produtoId === produto.id) ? atuais : [itemDoProduto(produto), ...atuais]);
   };
 
   const removerItem = (destino: "orcamento" | "compra", produtoId: string) => {
@@ -372,9 +389,12 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
   };
 
   const carregarHabituaisNaCompra = () => {
-    setOrcamentoOrigemCompraId("");
-    setRascunhoCompra(null);
-    setMensagem(itensRecentes.length > 0 ? null : { tipo: "erro", texto: "Nenhuma compra anterior deste fornecedor." });
+    if (itensRecentes.length === 0) return setMensagem({ tipo: "erro", texto: "Nenhuma compra anterior deste fornecedor." });
+    setRascunhoCompra(atuais => {
+      const presentes = new Set((atuais ?? []).map(item => item.produtoId));
+      return [...(atuais ?? []), ...itensRecentes.filter(item => !presentes.has(item.produtoId)).map(item => ({ ...item }))];
+    });
+    setMensagem(null);
   };
 
   const limparCompra = () => {
@@ -384,16 +404,16 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
     setCompraData(hoje());
     setCompraDesconto("0");
     setValorPago("0");
-    setFormaPagamento("pix");
-    setVencimento("");
+    setFormaPagamento("vale");
+    setVencimento(emDias(30));
     setCompraObservacao("");
   };
 
   const finalizarCompra = async () => {
     const erro = validarItens(compraItems, totaisCompra.desconto, totaisCompra.subtotal);
     if (erro) return setMensagem({ tipo: "erro", texto: erro });
-    const pago = compraEmEdicao ? Number(compraEmEdicao.valorPago) : parseBrazilianNumber(valorPago);
-    if (pago < 0 || pago > totaisCompra.total) return setMensagem({ tipo: "erro", texto: "O valor pago deve estar entre zero e o total." });
+    const pago = parseBrazilianNumber(valorPago);
+    if (pago < 0 || pago > totaisCompra.total + 0.005) return setMensagem({ tipo: "erro", texto: `O valor pago deve estar entre zero e o total (${formatCurrency(totaisCompra.total)}).` });
     if (!compraEmEdicao && formaPagamento === "vale" && pago >= totaisCompra.total - 0.005) return setMensagem({ tipo: "erro", texto: "O Vale precisa possuir saldo pendente. Para uma compra totalmente paga, escolha outra forma." });
     if (pago < totaisCompra.total - 0.005 && !vencimento) return setMensagem({ tipo: "erro", texto: compraEmEdicao || formaPagamento === "vale"
       ? "Informe o vencimento do saldo pendente."
@@ -403,7 +423,7 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
       const items = itensValidos(compraItems).map((item) => ({ produtoId: item.produtoId, quantidade: parseBrazilianNumber(item.quantidade), unidade: item.unidade, custoUnitario: parseBrazilianNumber(item.custo) }));
       if (compraEmEdicao) await api.updateCompra(compraEmEdicao.id, {
         updatedAt: compraEmEdicao.updatedAt, data: compraData, desconto: totaisCompra.desconto,
-        vencimento: vencimento || undefined, observacao: compraObservacao || undefined, items
+        valorPago: pago, formaPagamento, vencimento: vencimento || undefined, observacao: compraObservacao || undefined, items
       });
       else await api.createCompra({
         fornecedorId, orcamentoCompraId: orcamentoOrigemCompraId || undefined, data: compraData, desconto: totaisCompra.desconto,
@@ -429,6 +449,7 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
   };
 
   const editarCompra = (compra: Compra) => {
+    setCompraDetalhe(null);
     setModo("compra");
     setCompraEmEdicao(compra);
     setCompraData(compra.data);
@@ -451,14 +472,11 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
     setPreviewOpen(true);
   };
 
-  const registrarPagamento = async (compra: Compra) => {
-    const valor = parseBrazilianNumber(pagamentoValor);
-    if (valor <= 0 || valor > Number(compra.saldoRestante)) return setMensagem({ tipo: "erro", texto: "Informe um valor dentro do saldo da compra." });
-    try {
-      await api.createPagamentoCompra(compra.id, { data: hoje(), valor, formaPagamento: pagamentoForma });
-      setPagandoId(null); setPagamentoValor(""); if (modo === "vales") setValesPage(1); await atualizarCompras();
-      setMensagem({ tipo: "ok", texto: "Pagamento registrado." });
-    } catch (error: any) { setMensagem({ tipo: "erro", texto: error.message || "Não foi possível registrar o pagamento." }); }
+  const abrirPagamento = (lista: Compra[]) => { setCompraDetalhe(null); setPagando(lista); };
+  const pagamentosSalvos = async () => {
+    setValesSelecionados([]);
+    try { await atualizarCompras(); setMensagem({ tipo: "ok", texto: "Pagamentos registrados." }); }
+    catch { setMensagem({ tipo: "erro", texto: "Pagamentos salvos. Selecione novamente o fornecedor para atualizar a lista." }); }
   };
 
   const cancelarCompra = async (compra: Compra) => {
@@ -509,11 +527,9 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
   };
 
   const renderTabelaItens = (destino: "orcamento" | "compra", items: ItemRascunho[]) => {
-    const itemsOrdenados = destino === "compra"
-      ? items.map((item, indice) => ({ item, indice })).sort((a, b) =>
-          parseBrazilianNumber(b.item.quantidade) - parseBrazilianNumber(a.item.quantidade) || a.indice - b.indice
-        ).map(({ item }) => item)
-      : items;
+    // A lista fica na ordem em que foi montada: o produto escolhido por último no topo,
+    // os carregados (habituais/últimas compras) pelo mais comprado e depois em ordem alfabética.
+    const itemsOrdenados = items;
     return <>
     <div className="hidden overflow-x-auto md:block">
       <table className="w-full min-w-[900px] text-sm"><thead className={destino === "compra" ? "bg-amber-50 text-left text-[10px] font-black uppercase text-amber-950" : "bg-blue-50 text-left text-[10px] font-black uppercase text-blue-950"}><tr><th className="p-2">Produto</th><th className="p-2">Últimos preços pagos</th><th className="w-36 p-2">Quantidade</th><th className="w-36 p-2">{destino === "compra" ? "Custo recebido" : "Custo estimado"}</th><th className="w-32 p-2 text-right">Total</th><th className="w-12"></th></tr></thead>
@@ -549,6 +565,8 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
     && (filtroStatusVales === "todos" || (filtroStatusVales === "abertos" ? compra.status === "pendente" : compra.status === "paga"))
   );
   const valesPagina = paginate<Compra>(valesCompra, valesPage, PAGE_SIZE);
+  const valesPendentesPagina = valesPagina.filter(compra => compra.status === "pendente");
+  const alternarVale = (id: string) => setValesSelecionados(atuais => atuais.includes(id) ? atuais.filter(item => item !== id) : [...atuais, id]);
   const totaisVales = valesCompra.reduce((totais, compra) => ({
     total: totais.total + Number(compra.total),
     pago: totais.pago + Number(compra.valorPago),
@@ -612,8 +630,8 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
         <label className="text-[10px] font-black uppercase text-slate-600">Data<input type="date" aria-label="Data do orçamento" value={orcamentoData} onChange={(event) => setOrcamentoData(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-2 text-xs font-bold"/></label>
         <label className="text-[10px] font-black uppercase text-slate-600">Validade<input type="date" aria-label="Validade" value={validade} onChange={(event) => setValidade(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-2 text-xs font-bold"/></label>
       </div>
-      <div className="rounded-lg border border-blue-200 bg-white p-2"><SeletorProduto fornecedorReferencia={fornecedor?.referencia} produtos={produtosFornecedor} associados={associados} bloqueados={new Set(orcamentoItems.map((item) => item.produtoId))} onAdicionar={(produto) => adicionarItem("orcamento", produto)}/></div>
-      {orcamentoItems.length === 0 ? <div className="rounded-lg border border-dashed border-blue-300 p-8 text-center text-sm font-bold text-slate-500">Busque os produtos acima.</div> : renderTabelaItens("orcamento", orcamentoItems)}
+      <div className="rounded-lg border border-blue-200 bg-white p-2"><SeletorProduto fornecedorReferencia={fornecedor?.referencia} frequencia={frequencia} produtos={produtosFornecedor} associados={associados} bloqueados={new Set(orcamentoItems.map((item) => item.produtoId))} onAdicionar={(produto) => adicionarItem("orcamento", produto)}/></div>
+      {orcamentoItems.length === 0 ? <div className="rounded-lg border border-dashed border-blue-300 p-8 text-center text-sm font-bold text-slate-500">Nenhum produto. Busque os produtos acima.</div> : renderTabelaItens("orcamento", orcamentoItems)}
       <div className="grid gap-3 lg:grid-cols-[1fr_300px]"><textarea rows={2} value={orcamentoObservacao} onChange={(event) => setOrcamentoObservacao(event.target.value)} placeholder="Observações para o fornecedor..." className="rounded-lg border border-blue-200 p-3 text-sm"/><div className="space-y-2 rounded-lg bg-blue-50 p-3 text-sm"><div className="flex justify-between"><span className="flex items-center gap-1">Estimativa <InfoTip texto="Valor interno. Não aparece no pedido impresso."/></span><strong>{formatCurrency(totaisOrcamento.subtotal)}</strong></div><label className="flex justify-between">Desconto<input value={orcamentoDesconto} onChange={(event) => setOrcamentoDesconto(event.target.value)} className="w-24 rounded border px-2 py-1 text-right"/></label><div className="flex justify-between border-t pt-2"><strong>Total</strong><strong>{formatCurrency(totaisOrcamento.total)}</strong></div></div></div>
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={salvando || (Boolean(orcamentoAtual) && !formularioAlterado)} onClick={salvarOrcamento} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-black text-white disabled:opacity-50"><Save size={17}/>{orcamentoAtual ? "Salvar alterações" : "Salvar orçamento"}</button>
@@ -626,12 +644,13 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
 
   return <>
     {confirmacao.dialogo}
+    {pagando && <PagamentoComprasModal fornecedor={fornecedor} compras={pagando} onClose={() => setPagando(null)} onSaved={pagamentosSalvos}/>}
     {compraDetalhe && <div className="fixed inset-0 z-[85] overflow-y-auto bg-slate-950/65 p-3 sm:p-6"><div role="dialog" aria-modal="true" aria-label={`Detalhes da compra ${compraDetalhe.numeroSequencial}`} className="mx-auto max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl">
-      <div className="flex items-start justify-between gap-3 border-b bg-amber-50 p-4"><div><h3 className="text-lg font-black text-amber-950">Compra #{compraDetalhe.numeroSequencial}</h3><p className="text-sm font-bold text-slate-700">{compraDetalhe.fornecedorNome} • {formatDate(compraDetalhe.data)}</p></div><button type="button" onClick={() => setCompraDetalhe(null)} aria-label="Fechar detalhes da compra" className="rounded-lg border border-amber-300 bg-white p-2"><X size={18}/></button></div>
+      <div className="flex items-start justify-between gap-3 border-b bg-amber-50 p-4"><div><h3 className="text-lg font-black text-amber-950">Compra #{compraDetalhe.numeroSequencial}</h3><p className="text-sm font-bold text-slate-700">{compraDetalhe.fornecedorNome} • {formatDate(compraDetalhe.data)}</p></div><div className="flex gap-2"><button type="button" onClick={() => editarCompra(compraDetalhe)} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-black text-blue-700"><Pencil size={14}/>Editar</button>{Number(compraDetalhe.saldoRestante) > 0.005 && <button type="button" onClick={() => abrirPagamento([compraDetalhe])} className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-black text-white"><CreditCard size={14}/>Pagar</button>}<button type="button" onClick={() => setCompraDetalhe(null)} aria-label="Fechar detalhes da compra" className="rounded-lg border border-amber-300 bg-white p-2"><X size={18}/></button></div></div>
       <div className="space-y-4 p-4">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4"><div className="rounded-xl bg-slate-100 p-3"><span className="text-[10px] font-black uppercase text-slate-500">Total</span><strong className="block font-mono text-lg">{formatCurrency(compraDetalhe.total)}</strong></div><div className="rounded-xl bg-emerald-50 p-3"><span className="text-[10px] font-black uppercase text-emerald-700">Pago</span><strong className="block font-mono text-lg text-emerald-800">{formatCurrency(compraDetalhe.valorPago)}</strong></div><div className="rounded-xl bg-amber-50 p-3"><span className="text-[10px] font-black uppercase text-amber-700">Saldo</span><strong className="block font-mono text-lg text-amber-900">{formatCurrency(compraDetalhe.saldoRestante)}</strong></div><div className="rounded-xl bg-slate-100 p-3"><span className="text-[10px] font-black uppercase text-slate-500">Vencimento</span><strong className="block text-sm">{compraDetalhe.vencimento ? formatDate(compraDetalhe.vencimento) : "—"}</strong></div></div>
         <section><h4 className="mb-2 font-black text-slate-950">Produtos comprados</h4><div className="overflow-x-auto rounded-xl border"><table className="w-full min-w-[680px] text-sm"><thead className="bg-slate-100 text-left text-xs uppercase text-slate-500"><tr><th className="p-3">Produto</th><th className="p-3 text-right">Quantidade</th><th className="p-3">Unidade</th><th className="p-3 text-right">Custo unitário</th><th className="p-3 text-right">Total</th></tr></thead><tbody className="divide-y">{(compraDetalhe.items || []).map((item) => <tr key={item.id}><td className="p-3"><strong>{item.produtoNome || "Produto"}</strong>{item.produtoCodigo && <small className="block font-mono text-slate-500">{item.produtoCodigo}</small>}</td><td className="p-3 text-right font-mono font-bold">{formatDecimal(item.quantidade)}</td><td className="p-3">{item.unidade}</td><td className="p-3 text-right font-mono">{formatCurrency(item.custoUnitario)}</td><td className="p-3 text-right font-mono font-black">{formatCurrency(item.total)}</td></tr>)}</tbody></table></div></section>
-        <section><h4 className="mb-2 font-black text-slate-950">Pagamentos</h4>{(compraDetalhe.pagamentos || []).length === 0 ? <p className="rounded-xl bg-slate-50 p-3 text-sm font-bold text-slate-500">Nenhum pagamento registrado.</p> : <div className="space-y-2">{(compraDetalhe.pagamentos || []).map((pagamento) => <div key={pagamento.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm"><span>{formatDate(pagamento.data)} • <strong className="uppercase">{pagamento.formaPagamento}</strong></span><strong className="font-mono text-emerald-700">{formatCurrency(pagamento.valor)}</strong></div>)}</div>}</section>
+        <section><h4 className="mb-2 font-black text-slate-950">Pagamentos</h4>{(compraDetalhe.pagamentos || []).length === 0 ? <p className="rounded-xl bg-slate-50 p-3 text-sm font-bold text-slate-500">Nenhum pagamento registrado.</p> : <div className="space-y-2">{(compraDetalhe.pagamentos || []).map((pagamento) => <div key={pagamento.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm"><span>{formatDate(pagamento.data)} • <strong className="uppercase">{rotuloFormaCompra(pagamento.formaPagamento)}</strong>{pagamento.observacao && <small className="ml-2 text-slate-500">{pagamento.observacao}</small>}</span><strong className="font-mono text-emerald-700">{formatCurrency(pagamento.valor)}</strong></div>)}</div>}</section>
         {compraDetalhe.observacao && <section className="rounded-xl bg-slate-50 p-3"><h4 className="text-xs font-black uppercase text-slate-500">Observações</h4><p className="mt-1 text-sm text-slate-700">{compraDetalhe.observacao}</p></section>}
       </div>
     </div></div>}
@@ -674,14 +693,14 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
           </div>
           {produtosCompra ? (
             <div className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-white p-2 sm:flex-row">
-              <SeletorProduto fornecedorReferencia={fornecedor.referencia} produtos={produtosCompra} associados={associados} bloqueados={new Set(compraItems.map(item => item.produtoId))} onAdicionar={produto => adicionarItem("compra", produto)} cor="amber"/>
-              {!compraEmEdicao && <button type="button" onClick={carregarHabituaisNaCompra} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-black text-amber-900"><PackagePlus size={15}/> Últimas 5 compras ({itensRecentes.length})</button>}
+              <SeletorProduto fornecedorReferencia={fornecedor.referencia} frequencia={frequencia} produtos={produtosCompra} associados={associados} bloqueados={new Set(compraItems.map(item => item.produtoId))} onAdicionar={produto => adicionarItem("compra", produto)} cor="amber"/>
+              {!compraEmEdicao && <button type="button" onClick={carregarHabituaisNaCompra} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-black text-amber-900"><PackagePlus size={15}/> Carregar últimas 5 compras ({itensRecentes.length})</button>}
             </div>
           ) : erroProdutosCompra ? (
             <p role="alert" className="text-sm text-red-800">{erroProdutosCompra} <button type="button" className="font-bold underline" onClick={carregarProdutosCompra}>Tentar novamente</button></p>
           ) : <p className="text-sm text-slate-500">Carregando a busca de produtos…</p>}
-          {compraItems.length === 0 ? <div className="rounded-lg border border-dashed border-amber-300 p-8 text-center text-sm font-bold text-slate-500">Nenhum produto na compra.</div> : renderTabelaItens("compra", compraItems)}
-          <div className="grid gap-3 xl:grid-cols-[1fr_340px]"><div className="space-y-2"><textarea rows={2} value={compraObservacao} onChange={(event) => setCompraObservacao(event.target.value)} placeholder="Nota fiscal, prazo ou observações..." className="w-full rounded-lg border border-amber-200 p-3 text-sm"/><div className="grid gap-2 sm:grid-cols-3"><label className="text-xs font-bold">{compraEmEdicao ? "Pago já registrado" : "Valor pago agora"}<span className="mt-1 flex gap-1"><input disabled={Boolean(compraEmEdicao)} inputMode="decimal" value={valorPago} onChange={(event) => setValorPago(event.target.value)} className="min-w-0 flex-1 rounded-lg border px-3 py-2 disabled:bg-slate-100"/>{!compraEmEdicao && formaPagamento !== "vale" && <button type="button" onClick={() => setValorPago(numeroBR(Math.round(totaisCompra.total * 100) / 100))} className="shrink-0 rounded-lg border border-amber-300 bg-white px-2 text-[10px] font-black uppercase text-amber-900">Pagar total</button>}</span></label><label className="text-xs font-bold">Forma / condição<select disabled={Boolean(compraEmEdicao)} value={formaPagamento} onChange={(event) => { const forma = event.target.value; setFormaPagamento(forma); if (forma === "vale" && !vencimento) setVencimento(emDias(30)); }} className="mt-1 w-full rounded-lg border px-3 py-2 disabled:bg-slate-100"><option value="pix">PIX</option><option value="dinheiro">Dinheiro</option><option value="boleto">Boleto</option><option value="transferencia">Transferência</option><option value="cartao">Cartão</option><option value="vale">Vale — pagar depois</option></select></label><label className="text-xs font-bold">Vencimento do saldo<input type="date" value={vencimento} onChange={(event) => setVencimento(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2"/></label></div></div><div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm"><div className="flex justify-between"><span>Subtotal</span><strong>{formatCurrency(totaisCompra.subtotal)}</strong></div><label className="flex items-center justify-between">Desconto<input value={compraDesconto} onChange={(event) => setCompraDesconto(event.target.value)} className="w-24 rounded border px-2 py-1 text-right"/></label><div className="flex justify-between border-t border-amber-200 pt-2 text-base"><strong>Total</strong><strong>{formatCurrency(totaisCompra.total)}</strong></div><button type="button" disabled={salvando} onClick={finalizarCompra} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-700 px-4 py-3 text-sm font-black text-white disabled:opacity-50"><Save size={17}/>{compraEmEdicao ? "Salvar alterações" : "Finalizar compra"}</button></div></div>
+          {compraItems.length === 0 ? <div className="rounded-lg border border-dashed border-amber-300 p-8 text-center text-sm font-bold text-slate-500">Nenhum produto na compra. Busque um produto acima{!compraEmEdicao && itensRecentes.length > 0 ? " ou carregue as últimas 5 compras" : ""}.</div> : renderTabelaItens("compra", compraItems)}
+          <div className="grid gap-3 xl:grid-cols-[1fr_340px]"><div className="space-y-2"><textarea rows={2} value={compraObservacao} onChange={(event) => setCompraObservacao(event.target.value)} placeholder="Nota fiscal, prazo ou observações..." className="w-full rounded-lg border border-amber-200 p-3 text-sm"/><div className="grid gap-2 sm:grid-cols-3"><label className="text-xs font-bold">{compraEmEdicao ? "Valor pago (total)" : "Valor pago agora"}<span className="mt-1 flex gap-1"><input aria-label="Valor pago" inputMode="decimal" value={valorPago} onChange={(event) => setValorPago(event.target.value)} className="min-w-0 flex-1 rounded-lg border px-3 py-2 disabled:bg-slate-100"/>{formaPagamento !== "vale" && <button type="button" onClick={() => setValorPago(numeroBR(Math.round(totaisCompra.total * 100) / 100))} className="shrink-0 rounded-lg border border-amber-300 bg-white px-2 text-[10px] font-black uppercase text-amber-900">Pagar total</button>}</span></label><label className="text-xs font-bold">Forma / condição<select aria-label="Forma de pagamento da compra" value={formaPagamento} onChange={(event) => { const forma = event.target.value; setFormaPagamento(forma); if (forma === "vale" && !vencimento) setVencimento(emDias(30)); }} className="mt-1 w-full rounded-lg border px-3 py-2 disabled:bg-slate-100"><option value="pix">PIX</option><option value="dinheiro">Dinheiro</option><option value="boleto">Boleto</option><option value="transferencia">Transferência</option><option value="cartao">Cartão</option><option value="vale">Vale — pagar depois</option>{compraEmEdicao && !["pix", "dinheiro", "boleto", "transferencia", "cartao", "vale"].includes(formaPagamento) && <option value={formaPagamento}>Não informado</option>}</select></label><label className="text-xs font-bold">Vencimento do saldo<input type="date" value={vencimento} onChange={(event) => setVencimento(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2"/></label></div></div><div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm"><div className="flex justify-between"><span>Subtotal</span><strong>{formatCurrency(totaisCompra.subtotal)}</strong></div><label className="flex items-center justify-between">Desconto<input value={compraDesconto} onChange={(event) => setCompraDesconto(event.target.value)} className="w-24 rounded border px-2 py-1 text-right"/></label><div className="flex justify-between border-t border-amber-200 pt-2 text-base"><strong>Total</strong><strong>{formatCurrency(totaisCompra.total)}</strong></div><button type="button" disabled={salvando} onClick={finalizarCompra} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-700 px-4 py-3 text-sm font-black text-white disabled:opacity-50"><Save size={17}/>{compraEmEdicao ? "Salvar alterações" : "Finalizar compra"}</button></div></div>
         </div></section>
       </div>}
 
@@ -691,8 +710,8 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
           <div className="flex items-center rounded-xl border bg-white"><Search size={16} className="ml-3 text-slate-400"/><input value={buscaHistorico} onChange={event => { setBuscaHistorico(event.target.value); setPage(1); }} aria-label="Buscar compra por número" placeholder="Número da compra…" className="w-full rounded-xl px-3 py-2.5 text-sm outline-none"/></div>
         </div>
         {comprasPagina.length === 0 && <p className="p-8 text-center text-sm font-bold text-slate-500">Nenhuma compra encontrada.</p>}
-        <div className="space-y-3 p-3 md:hidden">{comprasPagina.map((compra) => <article key={compra.id} className="rounded-xl border p-3"><div className="flex justify-between"><div><strong>Compra #{compra.numeroSequencial}</strong><p className="text-xs text-slate-500">{compra.fornecedorNome} • {formatDate(compra.data)}</p></div><strong>{formatCurrency(compra.total)}</strong></div><p className="mt-2 text-xs font-bold text-amber-700">Pago {formatCurrency(compra.valorPago)} • saldo {formatCurrency(compra.saldoRestante)}</p><div className="mt-3 grid grid-cols-2 gap-2"><button type="button" onClick={() => setCompraDetalhe(compra)} className="rounded-lg border border-slate-300 p-2 text-xs font-black text-slate-700"><Eye size={14} className="mr-1 inline"/>Ver detalhes</button><button type="button" onClick={() => editarCompra(compra)} className="rounded-lg border border-blue-200 p-2 text-xs font-black text-blue-700"><Pencil size={14} className="mr-1 inline"/>Editar</button>{Number(compra.saldoRestante) > 0 && <button type="button" onClick={() => { setPagandoId(compra.id); setPagamentoValor(numeroBR(Number(compra.saldoRestante))); }} className="rounded-lg border border-emerald-200 p-2 text-xs font-black text-emerald-700"><CreditCard size={14} className="mr-1 inline"/>Pagar</button>}{gerente && <button type="button" onClick={() => cancelarCompra(compra)} className="rounded-lg border border-red-200 p-2 text-xs font-black text-red-700"><Trash2 size={14}/></button>}</div>{pagandoId === compra.id && <div className="mt-3 grid gap-2 rounded-lg bg-emerald-50 p-2"><input value={pagamentoValor} onChange={(event) => setPagamentoValor(event.target.value)} className="rounded border px-3 py-2"/><select value={pagamentoForma} onChange={(event) => setPagamentoForma(event.target.value)} className="rounded border px-3 py-2"><option value="pix">PIX</option><option value="dinheiro">Dinheiro</option><option value="boleto">Boleto</option><option value="transferencia">Transferência</option></select><button type="button" onClick={() => registrarPagamento(compra)} className="rounded bg-emerald-700 p-2 font-bold text-white">Dar baixa</button></div>}</article>)}</div>
-        <div className="hidden overflow-x-auto md:block"><table className="w-full min-w-[950px] text-sm"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-4">Compra</th><th className="p-4">Fornecedor</th><th className="p-4">Itens</th><th className="p-4 text-right">Total</th><th className="p-4 text-right">Pago / saldo</th><th className="p-4">Vencimento</th><th className="p-4">Ações</th></tr></thead><tbody className="divide-y">{comprasPagina.map((compra) => <React.Fragment key={compra.id}><tr><td className="p-4"><strong>#{compra.numeroSequencial}</strong><p className="text-xs text-slate-500">{formatDate(compra.data)}</p></td><td className="p-4 font-bold">{compra.fornecedorNome}</td><td className="p-4">{compra.items?.length || 0} item(ns)</td><td className="p-4 text-right font-mono font-black">{formatCurrency(compra.total)}</td><td className="p-4 text-right"><strong className="text-emerald-700">{formatCurrency(compra.valorPago)}</strong><p className="text-xs text-amber-700">saldo {formatCurrency(compra.saldoRestante)}</p></td><td className="p-4">{compra.vencimento ? formatDate(compra.vencimento) : "—"}</td><td className="p-4"><div className="flex gap-2"><button type="button" onClick={() => setCompraDetalhe(compra)} className="rounded-lg border border-slate-300 p-2 text-slate-700" aria-label="Ver detalhes da compra"><Eye size={15}/></button><button type="button" onClick={() => editarCompra(compra)} className="rounded-lg border border-blue-200 p-2 text-blue-700" aria-label="Editar compra"><Pencil size={15}/></button>{Number(compra.saldoRestante) > 0 && <button type="button" onClick={() => { setPagandoId(compra.id); setPagamentoValor(numeroBR(Number(compra.saldoRestante))); }} className="rounded-lg border border-emerald-200 p-2 text-emerald-700"><CreditCard size={15}/></button>}{gerente && <button type="button" onClick={() => cancelarCompra(compra)} className="rounded-lg border border-red-200 p-2 text-red-600"><Trash2 size={15}/></button>}</div></td></tr>{pagandoId === compra.id && <tr className="bg-emerald-50"><td colSpan={7} className="p-3"><div className="flex flex-wrap items-end justify-end gap-3"><input aria-label="Valor do pagamento" value={pagamentoValor} onChange={(event) => setPagamentoValor(event.target.value)} className="rounded-lg border px-3 py-2"/><select aria-label="Forma do pagamento" value={pagamentoForma} onChange={(event) => setPagamentoForma(event.target.value)} className="rounded-lg border px-3 py-2"><option value="pix">PIX</option><option value="dinheiro">Dinheiro</option><option value="boleto">Boleto</option><option value="transferencia">Transferência</option></select><button type="button" onClick={() => registrarPagamento(compra)} className="rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white">Dar baixa</button></div></td></tr>}</React.Fragment>)}</tbody></table></div><Pagination page={page} pageSize={PAGE_SIZE} totalItems={comprasFiltradas.length} onPageChange={setPage}/>
+        <div className="space-y-3 p-3 md:hidden">{comprasPagina.map((compra) => <article key={compra.id} className="rounded-xl border p-3"><div className="flex justify-between"><div><strong>Compra #{compra.numeroSequencial}</strong><p className="text-xs text-slate-500">{compra.fornecedorNome} • {formatDate(compra.data)}</p></div><strong>{formatCurrency(compra.total)}</strong></div><p className="mt-2 text-xs font-bold text-amber-700">Pago {formatCurrency(compra.valorPago)} • saldo {formatCurrency(compra.saldoRestante)}</p><div className="mt-3 grid grid-cols-2 gap-2"><button type="button" onClick={() => setCompraDetalhe(compra)} className="rounded-lg border border-slate-300 p-2 text-xs font-black text-slate-700"><Eye size={14} className="mr-1 inline"/>Ver detalhes</button><button type="button" onClick={() => editarCompra(compra)} className="rounded-lg border border-blue-200 p-2 text-xs font-black text-blue-700"><Pencil size={14} className="mr-1 inline"/>Editar</button>{Number(compra.saldoRestante) > 0 && <button type="button" onClick={() => abrirPagamento([compra])} className="rounded-lg border border-emerald-200 p-2 text-xs font-black text-emerald-700"><CreditCard size={14} className="mr-1 inline"/>Pagar</button>}{gerente && <button type="button" onClick={() => cancelarCompra(compra)} className="rounded-lg border border-red-200 p-2 text-xs font-black text-red-700"><Trash2 size={14}/></button>}</div></article>)}</div>
+        <div className="hidden overflow-x-auto md:block"><table className="w-full min-w-[950px] text-sm"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-4">Compra</th><th className="p-4">Fornecedor</th><th className="p-4">Itens</th><th className="p-4 text-right">Total</th><th className="p-4 text-right">Pago / saldo</th><th className="p-4">Vencimento</th><th className="p-4">Ações</th></tr></thead><tbody className="divide-y">{comprasPagina.map((compra) => <React.Fragment key={compra.id}><tr><td className="p-4"><strong>#{compra.numeroSequencial}</strong><p className="text-xs text-slate-500">{formatDate(compra.data)}</p></td><td className="p-4 font-bold">{compra.fornecedorNome}</td><td className="p-4">{compra.items?.length || 0} item(ns)</td><td className="p-4 text-right font-mono font-black">{formatCurrency(compra.total)}</td><td className="p-4 text-right"><strong className="text-emerald-700">{formatCurrency(compra.valorPago)}</strong><p className="text-xs text-amber-700">saldo {formatCurrency(compra.saldoRestante)}</p></td><td className="p-4">{compra.vencimento ? formatDate(compra.vencimento) : "—"}</td><td className="p-4"><div className="flex gap-2"><button type="button" onClick={() => setCompraDetalhe(compra)} className="rounded-lg border border-slate-300 p-2 text-slate-700" aria-label="Ver detalhes da compra"><Eye size={15}/></button><button type="button" onClick={() => editarCompra(compra)} className="rounded-lg border border-blue-200 p-2 text-blue-700" aria-label="Editar compra"><Pencil size={15}/></button>{Number(compra.saldoRestante) > 0 && <button type="button" onClick={() => abrirPagamento([compra])} aria-label={`Pagar compra ${compra.numeroSequencial}`} title="Registrar pagamento" className="rounded-lg border border-emerald-200 p-2 text-emerald-700"><CreditCard size={15}/></button>}{gerente && <button type="button" onClick={() => cancelarCompra(compra)} className="rounded-lg border border-red-200 p-2 text-red-600"><Trash2 size={15}/></button>}</div></td></tr></React.Fragment>)}</tbody></table></div><Pagination page={page} pageSize={PAGE_SIZE} totalItems={comprasFiltradas.length} onPageChange={setPage}/>
       </section>}
 
       {modo === "vales" && <div className="space-y-3">
@@ -702,6 +721,10 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
 
             <label className="text-[10px] font-black uppercase text-amber-900">Situação<select value={filtroStatusVales} onChange={(event) => { setFiltroStatusVales(event.target.value as "abertos" | "quitados" | "todos"); setValesPage(1); }} className="mt-1 min-h-10 w-full rounded-lg border border-amber-200 bg-white px-3 text-sm font-bold normal-case"><option value="abertos">Em aberto</option><option value="quitados">Quitados</option><option value="todos">Todos</option></select></label>
           </div>
+          {valesSelecionados.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50 p-3 text-sm">
+            <span className="font-bold text-emerald-900">{valesSelecionados.length} Vale(s) selecionado(s) · {formatCurrency(compras.filter(compra => valesSelecionados.includes(compra.id)).reduce((soma, compra) => soma + Number(compra.saldoRestante), 0))}</span>
+            <span className="flex gap-2"><button type="button" onClick={() => setValesSelecionados([])} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-black text-slate-600">Limpar</button><button type="button" onClick={() => abrirPagamento(compras.filter(compra => valesSelecionados.includes(compra.id)))} className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-black text-white"><CreditCard size={14}/>Pagar selecionados</button></span>
+          </div>}
           <div className="grid grid-cols-3 gap-2 border-b bg-slate-50 p-3">
             <div className="rounded-lg border bg-white p-2"><span className="text-[9px] font-black uppercase text-slate-500">Original</span><strong className="block font-mono text-sm text-slate-950 sm:text-base">{formatCurrency(totaisVales.total)}</strong></div>
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2"><span className="text-[9px] font-black uppercase text-emerald-700">Pago</span><strong className="block font-mono text-sm text-emerald-800 sm:text-base">{formatCurrency(totaisVales.pago)}</strong></div>
@@ -711,17 +734,16 @@ function ComprasFornecedor({ fornecedor }: { fornecedor: Fornecedor }) {
           <div className="space-y-2 p-3 md:hidden">{valesPagina.length === 0 ? <p className="p-8 text-center text-sm font-bold text-slate-400">Nenhum Vale de compra neste filtro.</p> : valesPagina.map((compra) => {
             const vencido = compra.status === "pendente" && Boolean(compra.vencimento && compra.vencimento < hoje());
             return <article key={compra.id} className={`rounded-xl border p-3 ${vencido ? "border-red-200 bg-red-50/40" : "border-slate-200 bg-white"}`}>
-              <div className="flex items-start justify-between gap-2"><div><strong className="text-slate-950">Vale #{compra.numeroSequencial}</strong><p className="text-xs font-bold text-slate-600">{compra.fornecedorNome}</p><p className="text-[10px] text-slate-500">Emitido em {formatDate(compra.data)}</p></div><span className={`rounded-full px-2 py-1 text-[9px] font-black uppercase ${compra.status === "paga" ? "bg-emerald-100 text-emerald-800" : vencido ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{compra.status === "paga" ? "Quitado" : vencido ? "Vencido" : "Em aberto"}</span></div>
+              <div className="flex items-start justify-between gap-2"><div className="flex items-start gap-2">{compra.status === "pendente" && <input type="checkbox" aria-label={`Selecionar Vale ${compra.numeroSequencial}`} checked={valesSelecionados.includes(compra.id)} onChange={() => alternarVale(compra.id)} className="mt-1 h-4 w-4 accent-emerald-600"/>}<div><strong className="text-slate-950">Vale #{compra.numeroSequencial}</strong><p className="text-xs font-bold text-slate-600">{compra.fornecedorNome}</p><p className="text-[10px] text-slate-500">Emitido em {formatDate(compra.data)}</p></div></div><span className={`rounded-full px-2 py-1 text-[9px] font-black uppercase ${compra.status === "paga" ? "bg-emerald-100 text-emerald-800" : vencido ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{compra.status === "paga" ? "Quitado" : vencido ? "Vencido" : "Em aberto"}</span></div>
               <div className="mt-3 grid grid-cols-3 gap-1.5 text-center"><div className="rounded-lg bg-slate-100 p-2"><span className="block text-[8px] font-black uppercase text-slate-500">Original</span><strong className="font-mono text-xs">{formatCurrency(compra.total)}</strong></div><div className="rounded-lg bg-emerald-50 p-2"><span className="block text-[8px] font-black uppercase text-emerald-700">Pago</span><strong className="font-mono text-xs text-emerald-800">{formatCurrency(compra.valorPago)}</strong></div><div className="rounded-lg bg-amber-50 p-2"><span className="block text-[8px] font-black uppercase text-amber-700">Falta</span><strong className="font-mono text-xs text-amber-900">{formatCurrency(compra.saldoRestante)}</strong></div></div>
               <div className="mt-2 flex items-center justify-between text-xs"><span className="font-bold text-slate-500">Vencimento</span><strong className={vencido ? "text-red-700" : "text-slate-800"}>{compra.vencimento ? formatDate(compra.vencimento) : "—"}</strong></div>
-              <div className="mt-3 grid grid-cols-2 gap-2"><button type="button" onClick={() => setCompraDetalhe(compra)} className="rounded-lg border border-slate-300 p-2 text-xs font-black text-slate-700"><Eye size={14} className="mr-1 inline"/>Detalhes</button>{compra.status === "pendente" && <button type="button" onClick={() => { setPagandoId(compra.id); setPagamentoValor(numeroBR(Number(compra.saldoRestante))); }} className="rounded-lg bg-emerald-700 p-2 text-xs font-black text-white"><CreditCard size={14} className="mr-1 inline"/>Registrar pagamento</button>}</div>
-              {pagandoId === compra.id && <div className="mt-3 grid gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2"><label className="text-[10px] font-black uppercase text-emerald-900">Valor pago<input aria-label="Valor do pagamento do Vale" inputMode="decimal" value={pagamentoValor} onChange={(event) => setPagamentoValor(event.target.value)} className="mt-1 w-full rounded-lg border border-emerald-300 bg-white px-3 py-2 text-base font-black"/></label><select aria-label="Forma do pagamento do Vale" value={pagamentoForma} onChange={(event) => setPagamentoForma(event.target.value)} className="rounded-lg border border-emerald-300 bg-white px-3 py-2 font-bold"><option value="pix">PIX</option><option value="dinheiro">Dinheiro</option><option value="boleto">Boleto</option><option value="transferencia">Transferência</option><option value="cartao">Cartão</option></select><div className="grid grid-cols-2 gap-2"><button type="button" onClick={() => { setPagandoId(null); setPagamentoValor(""); }} className="rounded-lg border border-slate-300 bg-white p-2 text-xs font-black text-slate-600">Cancelar</button><button type="button" onClick={() => registrarPagamento(compra)} className="rounded-lg bg-emerald-700 p-2 text-xs font-black text-white">Confirmar baixa</button></div></div>}
+              <div className="mt-3 grid grid-cols-3 gap-2"><button type="button" onClick={() => setCompraDetalhe(compra)} className="rounded-lg border border-slate-300 p-2 text-xs font-black text-slate-700"><Eye size={14} className="mr-1 inline"/>Detalhes</button><button type="button" onClick={() => editarCompra(compra)} className="rounded-lg border border-blue-200 p-2 text-xs font-black text-blue-700"><Pencil size={14} className="mr-1 inline"/>Editar</button>{compra.status === "pendente" && <button type="button" onClick={() => abrirPagamento([compra])} className="rounded-lg bg-emerald-700 p-2 text-xs font-black text-white"><CreditCard size={14} className="mr-1 inline"/>Pagar</button>}</div>
             </article>;
           })}</div>
 
-          <div className="hidden overflow-x-auto md:block"><table className="w-full min-w-[920px] text-sm"><thead className="bg-slate-100 text-left text-[10px] font-black uppercase text-slate-500"><tr><th className="p-3">Vale / emissão</th><th className="p-3">Fornecedor</th><th className="p-3 text-right">Valor original</th><th className="p-3 text-right">Pago</th><th className="p-3 text-right">Saldo</th><th className="p-3">Vencimento</th><th className="p-3">Situação</th><th className="p-3 text-right">Ações</th></tr></thead><tbody className="divide-y">{valesPagina.length === 0 ? <tr><td colSpan={8} className="p-10 text-center font-bold text-slate-400">Nenhum Vale de compra neste filtro.</td></tr> : valesPagina.map((compra) => {
+          <div className="hidden overflow-x-auto md:block"><table className="w-full min-w-[920px] text-sm"><thead className="bg-slate-100 text-left text-[10px] font-black uppercase text-slate-500"><tr><th className="w-10 p-3"><input type="checkbox" aria-label="Selecionar todos os Vales em aberto desta página" checked={valesPendentesPagina.length > 0 && valesPendentesPagina.every(compra => valesSelecionados.includes(compra.id))} disabled={valesPendentesPagina.length === 0} onChange={(event) => setValesSelecionados(atuais => event.target.checked ? [...new Set([...atuais, ...valesPendentesPagina.map(compra => compra.id)])] : atuais.filter(id => !valesPendentesPagina.some(compra => compra.id === id)))} className="h-4 w-4 accent-emerald-600"/></th><th className="p-3">Vale / emissão</th><th className="p-3">Fornecedor</th><th className="p-3 text-right">Valor original</th><th className="p-3 text-right">Pago</th><th className="p-3 text-right">Saldo</th><th className="p-3">Vencimento</th><th className="p-3">Situação</th><th className="p-3 text-right">Ações</th></tr></thead><tbody className="divide-y">{valesPagina.length === 0 ? <tr><td colSpan={9} className="p-10 text-center font-bold text-slate-400">Nenhum Vale de compra neste filtro.</td></tr> : valesPagina.map((compra) => {
             const vencido = compra.status === "pendente" && Boolean(compra.vencimento && compra.vencimento < hoje());
-            return <React.Fragment key={compra.id}><tr className={vencido ? "bg-red-50/40" : ""}><td className="p-3"><strong className="font-mono text-amber-900">#{compra.numeroSequencial}</strong><p className="text-[10px] text-slate-500">{formatDate(compra.data)}</p></td><td className="p-3 font-bold">{compra.fornecedorNome}</td><td className="p-3 text-right font-mono font-black">{formatCurrency(compra.total)}</td><td className="p-3 text-right font-mono font-black text-emerald-700">{formatCurrency(compra.valorPago)}</td><td className="p-3 text-right font-mono font-black text-amber-800">{formatCurrency(compra.saldoRestante)}</td><td className={`p-3 font-bold ${vencido ? "text-red-700" : ""}`}>{compra.vencimento ? formatDate(compra.vencimento) : "—"}</td><td className="p-3"><span className={`rounded-full px-2 py-1 text-[9px] font-black uppercase ${compra.status === "paga" ? "bg-emerald-100 text-emerald-800" : vencido ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{compra.status === "paga" ? "Quitado" : vencido ? "Vencido" : "Em aberto"}</span></td><td className="p-3"><div className="flex justify-end gap-2"><button type="button" onClick={() => setCompraDetalhe(compra)} aria-label={`Detalhes do Vale ${compra.numeroSequencial}`} className="rounded-lg border border-slate-300 p-2 text-slate-700"><Eye size={15}/></button>{compra.status === "pendente" && <button type="button" onClick={() => { setPagandoId(compra.id); setPagamentoValor(numeroBR(Number(compra.saldoRestante))); }} className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-black text-white"><CreditCard size={14}/>Pagar</button>}</div></td></tr>{pagandoId === compra.id && <tr className="bg-emerald-50"><td colSpan={8} className="p-3"><div className="flex flex-wrap items-end justify-end gap-2"><label className="text-[10px] font-black uppercase text-emerald-900">Valor pago<input aria-label="Valor do pagamento do Vale" inputMode="decimal" value={pagamentoValor} onChange={(event) => setPagamentoValor(event.target.value)} className="mt-1 block rounded-lg border border-emerald-300 bg-white px-3 py-2 text-sm font-black"/></label><select aria-label="Forma do pagamento do Vale" value={pagamentoForma} onChange={(event) => setPagamentoForma(event.target.value)} className="rounded-lg border border-emerald-300 bg-white px-3 py-2 font-bold"><option value="pix">PIX</option><option value="dinheiro">Dinheiro</option><option value="boleto">Boleto</option><option value="transferencia">Transferência</option><option value="cartao">Cartão</option></select><button type="button" onClick={() => { setPagandoId(null); setPagamentoValor(""); }} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-black text-slate-600">Cancelar</button><button type="button" onClick={() => registrarPagamento(compra)} className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-black text-white">Confirmar baixa</button></div></td></tr>}</React.Fragment>;
+            return <React.Fragment key={compra.id}><tr className={vencido ? "bg-red-50/40" : ""}><td className="p-3">{compra.status === "pendente" && <input type="checkbox" aria-label={`Selecionar Vale ${compra.numeroSequencial}`} checked={valesSelecionados.includes(compra.id)} onChange={() => alternarVale(compra.id)} className="h-4 w-4 accent-emerald-600"/>}</td><td className="p-3"><strong className="font-mono text-amber-900">#{compra.numeroSequencial}</strong><p className="text-[10px] text-slate-500">{formatDate(compra.data)}</p></td><td className="p-3 font-bold">{compra.fornecedorNome}</td><td className="p-3 text-right font-mono font-black">{formatCurrency(compra.total)}</td><td className="p-3 text-right font-mono font-black text-emerald-700">{formatCurrency(compra.valorPago)}</td><td className="p-3 text-right font-mono font-black text-amber-800">{formatCurrency(compra.saldoRestante)}</td><td className={`p-3 font-bold ${vencido ? "text-red-700" : ""}`}>{compra.vencimento ? formatDate(compra.vencimento) : "—"}</td><td className="p-3"><span className={`rounded-full px-2 py-1 text-[9px] font-black uppercase ${compra.status === "paga" ? "bg-emerald-100 text-emerald-800" : vencido ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{compra.status === "paga" ? "Quitado" : vencido ? "Vencido" : "Em aberto"}</span></td><td className="p-3"><div className="flex justify-end gap-2"><button type="button" onClick={() => setCompraDetalhe(compra)} aria-label={`Detalhes do Vale ${compra.numeroSequencial}`} className="rounded-lg border border-slate-300 p-2 text-slate-700"><Eye size={15}/></button><button type="button" onClick={() => editarCompra(compra)} aria-label={`Editar compra do Vale ${compra.numeroSequencial}`} title="Editar compra" className="rounded-lg border border-blue-200 p-2 text-blue-700"><Pencil size={15}/></button>{compra.status === "pendente" && <button type="button" onClick={() => abrirPagamento([compra])} className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-black text-white"><CreditCard size={14}/>Pagar</button>}</div></td></tr></React.Fragment>;
           })}</tbody></table></div>
           <Pagination page={valesPage} pageSize={PAGE_SIZE} totalItems={valesCompra.length} onPageChange={setValesPage}/>
         </section>

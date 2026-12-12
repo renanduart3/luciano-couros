@@ -1851,18 +1851,20 @@ app.get("/api/clientes/:id/produtos-habituais", (req, res) => {
          AND p.deletedAt IS NULL`,
       [req.params.id]
     );
-    const produtos = [...produtosSemFornecedor, ...produtosPorFornecedor].sort((a, b) =>
-      Number(b.quantidadeTotal || 0) - Number(a.quantidadeTotal || 0)
-      || String(b.ultimaCompraEm || "").localeCompare(String(a.ultimaCompraEm || ""))
-      || Number(b.vezesComprado || 0) - Number(a.vezesComprado || 0)
-      || String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR")
-      || String(a.fornecedorReferencia || "").localeCompare(String(b.fornecedorReferencia || ""), "pt-BR")
-    );
+    // O que o cliente compra mais vezes primeiro; empate em ordem alfabética.
+    const produtos = [...produtosSemFornecedor, ...produtosPorFornecedor].sort(compararItensDoCliente);
     res.json(produtos);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 });
+
+/** Itens do cliente: o que ele compra mais vezes primeiro; empate em ordem alfabética. */
+function compararItensDoCliente(a: any, b: any) {
+  return Number(b.vezesComprado || 0) - Number(a.vezesComprado || 0)
+    || String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR", { sensitivity: "base" })
+    || String(a.fornecedorReferencia || "").localeCompare(String(b.fornecedorReferencia || ""), "pt-BR");
+}
 
 app.get("/api/clientes/:id/orcamento-padrao", (req, res) => {
   try {
@@ -1884,6 +1886,7 @@ app.get("/api/clientes/:id/orcamento-padrao", (req, res) => {
            COALESCE(cph.precoAutorizado, cph.ultimoPreco, p.precoVendaPadrao) AS precoUnitario,
            0 AS faltante,
            CASE WHEN cph.precoAutorizado IS NULL THEN 0 ELSE 1 END AS personalizado,
+           cph.vezesComprado,
            COALESCE((
              SELECT SUM(ivq.quantidade - COALESCE((
                SELECT SUM(idv.quantidade) FROM itens_devolucao idv WHERE idv.itemVendaId = ivq.id
@@ -1915,6 +1918,7 @@ app.get("/api/clientes/:id/orcamento-padrao", (req, res) => {
            COALESCE(cpf.precoAutorizado, cpf.ultimoPreco, fp.precoVendaFornecedor, p.precoVendaPadrao) AS precoUnitario,
            0 AS faltante,
            CASE WHEN cpf.precoAutorizado IS NULL THEN 0 ELSE 1 END AS personalizado,
+           cpf.vezesComprado,
            COALESCE((
              SELECT SUM(ivq.quantidade - COALESCE((
                SELECT SUM(idv.quantidade) FROM itens_devolucao idv WHERE idv.itemVendaId = ivq.id
@@ -1940,11 +1944,11 @@ app.get("/api/clientes/:id/orcamento-padrao", (req, res) => {
            AND f.ativo = 1
            AND f.deletedAt IS NULL
        )
-       ORDER BY quantidadeTotal DESC, ultimaCompraEm DESC, nome ASC, fornecedorReferencia ASC`,
+       ORDER BY nome ASC`,
       [req.params.id, req.params.id]
     );
 
-    res.json(itens);
+    res.json(itens.sort(compararItensDoCliente));
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -4580,6 +4584,10 @@ app.get("/api/compras", (req, res) => {
   catch (error: any) { res.status(error.statusCode || 500).json({ error: error.message }); }
 });
 
+const OBSERVACAO_PAGAMENTO_ENTRADA = "Pagamento registrado na entrada";
+const FORMAS_PAGAMENTO_COMPRA = new Set(["pix", "dinheiro", "boleto", "transferencia", "cartao", "vale", "nao_informado"]);
+const FORMAS_BAIXA_COMPRA = new Set(["pix", "dinheiro", "boleto", "transferencia", "cartao", "cheque", "nao_informado"]);
+
 app.post("/api/compras", (req, res) => {
   try {
     const { fornecedorId, data, observacao } = req.body;
@@ -4590,8 +4598,7 @@ app.post("/api/compras", (req, res) => {
     const total = arredondarCompra(subtotal - desconto);
     const valorPago = arredondarCompra(Number(req.body.valorPago || 0));
     const formaPagamento = String(req.body.formaPagamento || "nao_informado").trim().toLocaleLowerCase("pt-BR");
-    const formasPermitidas = new Set(["pix", "dinheiro", "boleto", "transferencia", "cartao", "vale", "nao_informado"]);
-    if (!formasPermitidas.has(formaPagamento)) throw erroHttp("Forma de pagamento da compra inválida.", 400);
+    if (!FORMAS_PAGAMENTO_COMPRA.has(formaPagamento)) throw erroHttp("Forma de pagamento da compra inválida.", 400);
     if (!Number.isFinite(desconto) || desconto < 0 || total < 0) return res.status(400).json({ error: "Desconto inválido." });
     if (!Number.isFinite(valorPago) || valorPago < 0 || valorPago > total) return res.status(400).json({ error: "O valor pago deve estar entre zero e o total da compra." });
     if (formaPagamento === "vale" && valorPago >= total - 0.005) throw erroHttp("O Vale deve possuir saldo pendente. Para uma compra totalmente paga, selecione outra forma.", 400);
@@ -4617,7 +4624,7 @@ app.post("/api/compras", (req, res) => {
       );
       if (valorPago > 0) execute(
         `INSERT INTO pagamentos_compra (id, fornecedorId, compraId, data, valor, formaPagamento, observacao) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        ["pagc_" + crypto.randomUUID().replace(/-/g, "").substring(0, 16), fornecedorId, compraId, data, valorPago, formaPagamento === "vale" ? "entrada" : formaPagamento, "Pagamento registrado na entrada"]
+        ["pagc_" + crypto.randomUUID().replace(/-/g, "").substring(0, 16), fornecedorId, compraId, data, valorPago, formaPagamento === "vale" ? "entrada" : formaPagamento, OBSERVACAO_PAGAMENTO_ENTRADA]
       );
       if (orcamentoId) execute("UPDATE orcamentos_compra SET status = 'convertido', compraId = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?", [compraId, orcamentoId]);
       for (const item of resolvidos) {
@@ -4654,9 +4661,46 @@ app.put("/api/compras/:id", (req, res) => {
       const desconto = arredondarCompra(Number(req.body.desconto || 0));
       const total = arredondarCompra(subtotal - desconto);
       if (!Number.isFinite(desconto) || desconto < 0 || total < 0) throw erroHttp("Desconto inválido.", 400);
-      if (total + 0.005 < Number(compra.valorPago)) throw erroHttp("O total não pode ser menor que o valor já pago.", 400);
-      if (total - Number(compra.valorPago) > 0.005 && !dataFinanceiraValida(String(req.body.vencimento || ""))) throw erroHttp("Informe o vencimento do saldo pendente.", 400);
+
+      // Pagamento feito na entrada da compra: pode ser corrigido junto com a compra.
+      // Os pagamentos registrados depois (baixas) continuam como estão.
+      const entrada = queryOne<{ id: string; valor: number }>(
+        `SELECT id, valor FROM pagamentos_compra WHERE compraId = ? AND deletedAt IS NULL AND observacao = ?
+         ORDER BY createdAt LIMIT 1`, [id, OBSERVACAO_PAGAMENTO_ENTRADA]
+      );
+      const posteriores = arredondarCompra(Number(compra.valorPago) - Number(entrada?.valor || 0));
+      let valorPago = Number(compra.valorPago);
+      let formaPagamento = String(compra.formaPagamento || "nao_informado");
+      if (req.body.formaPagamento !== undefined) {
+        formaPagamento = String(req.body.formaPagamento || "nao_informado").trim().toLocaleLowerCase("pt-BR");
+        if (!FORMAS_PAGAMENTO_COMPRA.has(formaPagamento)) throw erroHttp("Forma de pagamento da compra inválida.", 400);
+      }
+      if (req.body.valorPago !== undefined) {
+        valorPago = arredondarCompra(Number(req.body.valorPago));
+        if (!Number.isFinite(valorPago) || valorPago < 0) throw erroHttp("Informe um valor pago válido.", 400);
+        if (valorPago + 0.005 < posteriores) {
+          throw erroHttp(`Já há ${posteriores.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} pagos depois da compra. Exclua esses pagamentos antes de reduzir o valor pago.`, 400);
+        }
+      }
+      if (total + 0.005 < valorPago) throw erroHttp("O total não pode ser menor que o valor pago.", 400);
+      if (formaPagamento === "vale" && posteriores <= 0.005 && valorPago >= total - 0.005 && total > 0.005) {
+        throw erroHttp("O Vale deve possuir saldo pendente. Para uma compra totalmente paga, selecione outra forma.", 400);
+      }
+      if (total - valorPago > 0.005 && !dataFinanceiraValida(String(req.body.vencimento || ""))) throw erroHttp("Informe o vencimento do saldo pendente.", 400);
       if (req.body.vencimento && !dataFinanceiraValida(String(req.body.vencimento))) throw erroHttp("Vencimento inválido.", 400);
+
+      const valorEntrada = arredondarCompra(valorPago - posteriores);
+      const formaEntrada = formaPagamento === "vale" ? "entrada" : formaPagamento;
+      if (entrada && valorEntrada <= 0.005) {
+        execute("UPDATE pagamentos_compra SET deletedAt = CURRENT_TIMESTAMP, updatedAt = CURRENT_TIMESTAMP WHERE id = ?", [entrada.id]);
+      } else if (entrada) {
+        execute("UPDATE pagamentos_compra SET valor = ?, formaPagamento = ?, data = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?", [valorEntrada, formaEntrada, data, entrada.id]);
+      } else if (valorEntrada > 0.005) {
+        execute(
+          `INSERT INTO pagamentos_compra (id, fornecedorId, compraId, data, valor, formaPagamento, observacao) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          ["pagc_" + crypto.randomUUID().replace(/-/g, "").substring(0, 16), compra.fornecedorId, id, data, valorEntrada, formaEntrada, OBSERVACAO_PAGAMENTO_ENTRADA]
+        );
+      }
 
       const antigos = queryAll<{ produtoId: string }>("SELECT DISTINCT produtoId FROM itens_compra WHERE compraId = ?", [id]);
       execute("DELETE FROM itens_compra WHERE compraId = ?", [id]);
@@ -4672,10 +4716,10 @@ app.put("/api/compras/:id", (req, res) => {
           [compra.fornecedorId, item.produtoId, item.custo]
         );
       }
-      const saldo = arredondarCompra(total - Number(compra.valorPago));
+      const saldo = arredondarCompra(total - valorPago);
       execute(
-        `UPDATE compras SET data = ?, subtotal = ?, desconto = ?, total = ?, saldoRestante = ?, status = ?, vencimento = ?, observacao = ?, updatedAt = ? WHERE id = ?`,
-        [data, subtotal, desconto, total, saldo, saldo <= 0.005 ? "paga" : "pendente", req.body.vencimento || null, observacao || null, new Date().toISOString(), id]
+        `UPDATE compras SET data = ?, subtotal = ?, desconto = ?, total = ?, valorPago = ?, saldoRestante = ?, status = ?, formaPagamento = ?, vencimento = ?, observacao = ?, updatedAt = ? WHERE id = ?`,
+        [data, subtotal, desconto, total, valorPago, saldo, saldo <= 0.005 ? "paga" : "pendente", formaPagamento, req.body.vencimento || null, observacao || null, new Date().toISOString(), id]
       );
       const afetados = new Set([...antigos.map((item) => item.produtoId), ...resolvidos.map((item) => item.produtoId)]);
       for (const produtoId of afetados) {
@@ -4693,7 +4737,7 @@ app.post("/api/compras/:id/pagamentos", (req, res) => {
     if (!Number.isFinite(valor) || valor <= 0) return res.status(400).json({ error: "Informe um valor de pagamento válido." });
     if (!dataFinanceiraValida(String(req.body.data || ""))) return res.status(400).json({ error: "Informe uma data de pagamento válida." });
     const formaPagamentoCompra = String(req.body.formaPagamento || "nao_informado").trim().toLocaleLowerCase("pt-BR");
-    if (!new Set(["pix", "dinheiro", "boleto", "transferencia", "cartao", "nao_informado"]).has(formaPagamentoCompra)) return res.status(400).json({ error: "Forma de pagamento inválida." });
+    if (!FORMAS_BAIXA_COMPRA.has(formaPagamentoCompra)) return res.status(400).json({ error: "Forma de pagamento inválida." });
     const pagamentoId = "pagc_" + crypto.randomUUID().replace(/-/g, "").substring(0, 16);
     runInTransaction(() => {
       const compra = queryOne<any>("SELECT * FROM compras WHERE id = ? AND deletedAt IS NULL", [req.params.id]);
@@ -4707,6 +4751,76 @@ app.post("/api/compras/:id/pagamentos", (req, res) => {
     });
     const compra = listarCompras("AND c.id = ?", [req.params.id])[0];
     res.status(201).json({ pagamento: compra.pagamentos.find((item: any) => item.id === pagamentoId), compra });
+  } catch (error: any) { res.status(error.statusCode || 500).json({ error: error.message }); }
+});
+
+// Gestão de pagamentos das compras: vários pagamentos (formas diferentes) para uma ou mais compras
+// do mesmo fornecedor. Cada pagamento abate as compras na ordem enviada (a tela manda a mais antiga primeiro).
+app.post("/api/compras/pagamentos-lote", (req, res) => {
+  try {
+    const fornecedorId = String(req.body.fornecedorId || "");
+    const compraIds: string[] = Array.isArray(req.body.compraIds) ? [...new Set<string>(req.body.compraIds.map((id: unknown) => String(id || "")).filter(Boolean))] : [];
+    const pagamentos: any[] = Array.isArray(req.body.pagamentos) ? req.body.pagamentos : [];
+    if (!fornecedorId || compraIds.length === 0) throw erroHttp("Selecione ao menos uma compra.", 400);
+    if (pagamentos.length === 0) throw erroHttp("Adicione ao menos um pagamento.", 400);
+    const lancamentos = pagamentos.map((pagamento) => {
+      const valor = arredondarCompra(Number(pagamento?.valor));
+      const forma = String(pagamento?.formaPagamento || "nao_informado").trim().toLocaleLowerCase("pt-BR");
+      const dataPagamento = String(pagamento?.data || "");
+      if (!Number.isFinite(valor) || valor <= 0) throw erroHttp("Informe valores de pagamento maiores que zero.", 400);
+      if (!dataFinanceiraValida(dataPagamento)) throw erroHttp("Informe uma data de pagamento válida.", 400);
+      if (!FORMAS_BAIXA_COMPRA.has(forma)) throw erroHttp("Forma de pagamento inválida.", 400);
+      const observacao = String(pagamento?.observacao || "").trim().slice(0, 300) || null;
+      return { valor, forma, data: dataPagamento, observacao };
+    });
+    runInTransaction(() => {
+      const compras = compraIds.map((compraId) => {
+        const compra = queryOne<any>("SELECT * FROM compras WHERE id = ? AND fornecedorId = ? AND deletedAt IS NULL", [compraId, fornecedorId]);
+        if (!compra) throw erroHttp("Uma das compras não foi encontrada para este fornecedor.", 404);
+        return { id: compra.id as string, total: Number(compra.total), pago: Number(compra.valorPago), saldo: Number(compra.saldoRestante) };
+      });
+      const divida = arredondarCompra(compras.reduce((soma, compra) => soma + compra.saldo, 0));
+      const totalPago = arredondarCompra(lancamentos.reduce((soma, item) => soma + item.valor, 0));
+      if (totalPago > divida + 0.005) throw erroHttp("Os pagamentos ultrapassam o saldo das compras selecionadas.", 400);
+      for (const lancamento of lancamentos) {
+        let restante = lancamento.valor;
+        for (const compra of compras) {
+          if (restante <= 0.005) break;
+          const aplicar = arredondarCompra(Math.min(restante, compra.saldo));
+          if (aplicar <= 0.005) continue;
+          execute(`INSERT INTO pagamentos_compra (id, fornecedorId, compraId, data, valor, formaPagamento, observacao) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            ["pagc_" + crypto.randomUUID().replace(/-/g, "").substring(0, 16), fornecedorId, compra.id, lancamento.data, aplicar, lancamento.forma, lancamento.observacao]);
+          compra.pago = arredondarCompra(compra.pago + aplicar);
+          compra.saldo = arredondarCompra(compra.total - compra.pago);
+          restante = arredondarCompra(restante - aplicar);
+        }
+      }
+      for (const compra of compras) {
+        execute("UPDATE compras SET valorPago = ?, saldoRestante = ?, status = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?",
+          [compra.pago, compra.saldo, compra.saldo <= 0.005 ? "paga" : "pendente", compra.id]);
+      }
+    });
+    res.status(201).json(listarCompras(`AND c.id IN (${compraIds.map(() => "?").join(",")})`, compraIds));
+  } catch (error: any) { res.status(error.statusCode || 500).json({ error: error.message }); }
+});
+
+// Corrige um pagamento lançado errado: o valor volta para o saldo da compra.
+app.delete("/api/compras/:id/pagamentos/:pagamentoId", exigirGerente, (req, res) => {
+  try {
+    runInTransaction(() => {
+      const compra = queryOne<any>("SELECT * FROM compras WHERE id = ? AND deletedAt IS NULL", [req.params.id]);
+      if (!compra) throw erroHttp("Compra não encontrada.", 404);
+      const pagamento = queryOne<{ id: string; valor: number }>(
+        "SELECT id, valor FROM pagamentos_compra WHERE id = ? AND compraId = ? AND deletedAt IS NULL", [req.params.pagamentoId, compra.id]
+      );
+      if (!pagamento) throw erroHttp("Pagamento não encontrado.", 404);
+      execute("UPDATE pagamentos_compra SET deletedAt = CURRENT_TIMESTAMP, updatedAt = CURRENT_TIMESTAMP WHERE id = ?", [pagamento.id]);
+      const pago = arredondarCompra(Math.max(0, Number(compra.valorPago) - Number(pagamento.valor)));
+      const saldo = arredondarCompra(Number(compra.total) - pago);
+      execute("UPDATE compras SET valorPago = ?, saldoRestante = ?, status = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?",
+        [pago, saldo, saldo <= 0.005 ? "paga" : "pendente", compra.id]);
+    });
+    res.json(listarCompras("AND c.id = ?", [req.params.id])[0]);
   } catch (error: any) { res.status(error.statusCode || 500).json({ error: error.message }); }
 });
 

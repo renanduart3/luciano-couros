@@ -3,6 +3,11 @@ import { z } from "zod";
 export const regrasSchema = z
   .object({
     periodicidade: z.number().int().min(1).max(365),
+    // Dias da semana do contato (0 = domingo … 6 = sábado). Com algum dia marcado, a periodicidade não vale:
+    // o cliente entra só nesses dias.
+    diasSemana: z.array(z.number().int().min(0).max(6)).max(7),
+    // 1 envia todos os vales em aberto do cliente, com a data de emissão e os dias de atraso; 0 não envia.
+    vales: z.number().int().min(0).max(1),
     // 1 envia as parcelas vencidas; 0 não envia.
     vencidas: z.number().int().min(0).max(1),
     atraso: z.number().int().min(0).max(3650),
@@ -18,10 +23,20 @@ export const regrasSchema = z
   .strict();
 export type Regras = z.infer<typeof regrasSchema>;
 export const regrasIniciais: Regras = {
-  periodicidade: 7, vencidas: 1, atraso: 0, minimo: 0, aVencer: 0, titulos: 0, ordens: 0, limite: 0, observacao: "",
+  periodicidade: 7, diasSemana: [], vales: 0, vencidas: 1, atraso: 0, minimo: 0, aVencer: 0, titulos: 0, ordens: 0, limite: 0, observacao: "",
 };
+export const NOMES_DIAS_SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"] as const;
+/** Dia da semana de uma data AAAA-MM-DD (0 = domingo). */
+export const diaDaSemana = (dia: string) => new Date(Date.parse(dia)).getUTCDay();
+/** Dias entre dois avisos do mesmo cliente: com dias da semana marcados, pode sair em cada um deles. */
+export const intervaloEnvio = (regras: Pick<Regras, "periodicidade" | "diasSemana">) =>
+  regras.diasSemana?.length ? 1 : regras.periodicidade;
+export const descreverDiasSemana = (dias: readonly number[]) =>
+  [...dias].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => NOMES_DIAS_SEMANA[d]).join(", ");
 export const camposRegras = {
   periodicidade: "Repetir o aviso do mesmo cliente a cada (dias)",
+  diasSemana: "Dias da semana do contato",
+  vales: "Vales em aberto",
   vencidas: "Parcelas vencidas",
   atraso: "Cobrar com atraso acima de (dias)",
   minimo: "Saldo vencido mínimo por cliente (R$)",
@@ -34,6 +49,8 @@ export const camposRegras = {
 export const ajudaRegras: Partial<Record<keyof Regras, string>> = {
   periodicidade: "Dias corridos entre dois avisos do mesmo cliente para o mesmo vendedor. 1 = todo dia, 7 = uma vez por semana.",
   ordens: "Lista as ordens de cobrança do cliente com o saldo e a próxima parcela.",
+  diasSemana: "Marque os dias em que o vendedor deve falar com o cliente (ex.: terça e quinta). Com algum dia marcado, o \"repetir a cada\" deixa de valer.",
+  vales: "Lista cada vale em aberto com a data de emissão, o saldo e há quantos dias está vencido, e soma o total em aberto e o vencido.",
   atraso: "Parcelas vencidas há mais dias que este número entram no aviso. 0 inclui qualquer atraso.",
   minimo: "A soma das parcelas vencidas do cliente precisa chegar a este valor.",
   aVencer: "Lembra as parcelas que vencem de hoje até N dias. 0 não avisa.",
@@ -128,6 +145,8 @@ export interface ProximoEnvio {
   situacao: SituacaoEnvio;
   motivos: string[];
   periodicidade: number;
+  /** Dias da semana do contato (0 = domingo); vazio usa a periodicidade. */
+  diasSemana?: number[];
   /** A periodicidade foi escolhida só para este cliente. */
   periodicidadePropria: boolean;
   ultimoEnvio?: string;

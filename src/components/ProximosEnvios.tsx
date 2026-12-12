@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CalendarClock, Check, RotateCcw, Users } from "lucide-react";
 import { handleResponse } from "../lib/api";
 import { InfoTip } from "./InfoTip";
 import { Cartao, Etiqueta, botaoPrimario, botaoSecundario, campoBase, rotulo } from "./automacaoUi";
 import { ResponsaveisEmLote } from "./ResponsaveisEmLote";
-import type { AgendaAutomacao, Destinatario, ProximoEnvio, SituacaoEnvio, SituacaoResponsaveis } from "../lib/regrasAutomacao";
+import { descreverDiasSemana, type AgendaAutomacao, type Destinatario, type ProximoEnvio, type SituacaoEnvio, type SituacaoResponsaveis } from "../lib/regrasAutomacao";
 
 const chamar = <T,>(rota: string, method = "GET", dados?: unknown) =>
   fetch("/api/automacao" + rota, {
@@ -35,6 +35,15 @@ const etiquetas: Record<SituacaoEnvio, { cor: "verde" | "ambar" | "vermelho" | "
 
 /** Campo pequeno para mudar a periodicidade de um cliente direto na lista. */
 function Periodicidade({ item, aoSalvar }: { item: ProximoEnvio; aoSalvar: (valor: number | null) => Promise<void> }) {
+  // Contato em dias fixos da semana: troca na ficha do cliente (ou no padrão geral).
+  if (item.diasSemana?.length) return (
+    <span className="text-xs text-slate-600" title="Dias da semana do contato. Mude na ficha do cliente ou no padrão geral.">
+      às {descreverDiasSemana(item.diasSemana)}
+    </span>
+  );
+  return <PeriodicidadeEditavel item={item} aoSalvar={aoSalvar} />;
+}
+function PeriodicidadeEditavel({ item, aoSalvar }: { item: ProximoEnvio; aoSalvar: (valor: number | null) => Promise<void> }) {
   const [valor, setValor] = useState(String(item.periodicidade));
   const [salvando, setSalvando] = useState(false);
   useEffect(() => setValor(String(item.periodicidade)), [item.periodicidade]);
@@ -70,7 +79,7 @@ function Periodicidade({ item, aoSalvar }: { item: ProximoEnvio; aoSalvar: (valo
  * O que vai sair e quando: um item por cliente e responsável, agrupado por dia.
  * Mostra se a rotina está viva e se algo que já devia ter saído ainda está pendente.
  */
-export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarResponsaveis, pessoas }: {
+export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarResponsaveis, pessoas, aoEnviar }: {
   icone: React.ReactNode;
   /** Usuários ativos que podem ser responsáveis. */
   pessoas: Destinatario[];
@@ -78,6 +87,8 @@ export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarRespo
   alterado: boolean;
   responsaveisInfo?: SituacaoResponsaveis;
   aoMudarResponsaveis: (r: SituacaoResponsaveis) => void;
+  /** Saiu um envio novo hoje: a lista de Últimas mensagens precisa se atualizar. */
+  aoEnviar?: () => void;
 }) {
   const [agenda, setAgenda] = useState<AgendaAutomacao>();
   const [erro, setErro] = useState("");
@@ -89,7 +100,8 @@ export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarRespo
   }, []);
   useEffect(() => {
     carregar();
-    const t = setInterval(carregar, 60_000);
+    // A rotina verifica a cada minuto; olhar a cada 20 s mostra o envio logo depois que ele sai.
+    const t = setInterval(carregar, 20_000);
     return () => clearInterval(t);
   }, [carregar]);
   // Depois de salvar as regras gerais, a agenda muda.
@@ -104,12 +116,28 @@ export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarRespo
     }
   }
 
+  // Quando aparece um envio novo de hoje, avisa a tela para atualizar Últimas mensagens.
+  const enviadosHoje = agenda?.itens.filter((i) => i.dia === agenda.hoje && i.situacao === "enviado").length ?? 0;
+  const enviadosAntes = useRef<number>();
+  const avisarEnvio = useRef(aoEnviar);
+  avisarEnvio.current = aoEnviar;
+  useEffect(() => {
+    if (!agenda) return;
+    if (enviadosAntes.current !== undefined && enviadosHoje > enviadosAntes.current) avisarEnvio.current?.();
+    enviadosAntes.current = enviadosHoje;
+  }, [agenda, enviadosHoje]);
+
   const semResponsavel = responsaveisInfo?.semResponsavel ?? [];
   const pendentesHoje = agenda?.itens.filter((i) => i.dia === agenda.hoje && ["saindo", "aguardando canal", "sem destino", "desligado"].includes(i.situacao)) ?? [];
   const passouHorario = !!agenda && agenda.hora >= agenda.horario;
   const conferir = agenda?.itens.filter((i) => i.situacao === "conferir" || i.situacao === "falhou") ?? [];
   const limite = agenda ? new Date(Date.parse(agenda.hoje) + dias * 86400000).toISOString().slice(0, 10) : "";
-  const visiveis = agenda?.itens.filter((i) => i.dia < limite) ?? [];
+  // O que já saiu hoje vai para Últimas mensagens; aqui ele reaparece só no próximo dia previsto.
+  const visiveis = (agenda?.itens ?? []).flatMap((i): ProximoEnvio[] =>
+    i.situacao !== "enviado" ? [i]
+      : i.seguinte ? [{ ...i, dia: i.seguinte, situacao: "agendado", ultimoEnvio: agenda!.hoje, seguinte: undefined }] : [])
+    .filter((i) => i.dia < limite)
+    .sort((a, b) => a.dia.localeCompare(b.dia) || a.cliente.localeCompare(b.cliente, "pt-BR"));
   const grupos = new Map<string, ProximoEnvio[]>();
   for (const i of visiveis) grupos.set(i.dia, [...(grupos.get(i.dia) ?? []), i]);
   if (agenda && !grupos.has(agenda.hoje)) grupos.set(agenda.hoje, []);
@@ -179,16 +207,19 @@ export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarRespo
 
           <div className="max-h-[32rem] space-y-3 overflow-auto pr-1">
             {ordenados.map(([dia, itens]) => (
-              <section key={dia} aria-label={tituloDia(dia, agenda.hoje)}>
-                <h4 className={`${rotulo} sticky top-0 z-[1] flex items-center gap-2 bg-white py-1`}>
-                  {tituloDia(dia, agenda.hoje)}
-                  {dia === agenda.hoje && <span className="normal-case tracking-normal text-slate-400">a partir das {agenda.horario}</span>}
-                  <span className="ml-auto normal-case tracking-normal text-slate-400">{itens.length} {itens.length === 1 ? "cliente" : "clientes"}</span>
+              <section key={dia} aria-label={dia === agenda.hoje ? "Para enviar hoje" : tituloDia(dia, agenda.hoje)}
+                className={dia === agenda.hoje ? "rounded-2xl border-2 border-emerald-200 bg-emerald-50/40 p-3" : ""}>
+                <h4 className={`${rotulo} ${dia === agenda.hoje ? "text-emerald-900" : "sticky top-0 z-[1] bg-white"} flex flex-wrap items-center gap-2 py-1`}>
+                  {dia === agenda.hoje ? `Para enviar hoje · ${semana(dia)} ${dataCurta(dia)}` : tituloDia(dia, agenda.hoje)}
+                  {dia === agenda.hoje && <span className="normal-case tracking-normal text-emerald-800">a partir das {agenda.horario}</span>}
+                  <span className="ml-auto normal-case tracking-normal text-slate-500">{itens.length} {itens.length === 1 ? "cliente" : "clientes"}</span>
                 </h4>
                 {itens.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-slate-200 px-3 py-2 text-sm text-slate-500">Nada para enviar hoje.</p>
+                  <p className="rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2 text-sm text-slate-500">
+                    {dia === agenda.hoje && enviadosHoje ? "Tudo o que era de hoje já foi enviado." : "Nada para enviar hoje."}
+                  </p>
                 ) : (
-                  <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                  <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
                     {itens.map((i) => {
                       const e = etiquetas[i.situacao];
                       return (
@@ -214,6 +245,11 @@ export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarRespo
                       );
                     })}
                   </ul>
+                )}
+                {dia === agenda.hoje && enviadosHoje > 0 && (
+                  <p className="mt-2 flex items-center gap-1.5 text-xs text-emerald-800">
+                    <Check size={13} /> {enviadosHoje} {enviadosHoje === 1 ? "envio de hoje já saiu e está" : "envios de hoje já saíram e estão"} em Últimas mensagens.
+                  </p>
                 )}
               </section>
             ))}

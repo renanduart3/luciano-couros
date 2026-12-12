@@ -15,6 +15,7 @@ import {
 import { InfoTip } from "./InfoTip";
 import { Cliente, Orcamento, Produto, ProdutoHabitual, SegurancaStatus, Venda } from "../types";
 import { api } from "../lib/api";
+import { ordenarPorFrequencia } from "../lib/ordenarItens";
 import { formatCurrency, formatDate, formatDecimal, parseBrazilianNumber } from "../lib/utils";
 import { VendaComprovante } from "./VendaComprovante";
 import { dataComPrazo, ParcelaValeRascunho } from "./ParcelasValeEditor";
@@ -470,7 +471,8 @@ export function VendaRapidaView({ onSaleSaved, onNavigateToView, orcamentoInicia
   const clientesOrdenados = clientes.filter(Boolean).slice().sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
 
   // Filter products based on query
-  const filteredProdutos: OpcaoProdutoFornecedor[] = produtos.flatMap((produto) => {
+  // Busca de produtos: o que o cliente compra mais vezes aparece primeiro; empate em ordem alfabética.
+  const filteredProdutos: OpcaoProdutoFornecedor[] = ordenarPorFrequencia<OpcaoProdutoFornecedor>(produtos.flatMap((produto): OpcaoProdutoFornecedor[] => {
     const fornecedores = produto.fornecedores || [];
     const opcoes = fornecedores.length > 0
       ? fornecedores.map((fornecedor) => ({
@@ -485,7 +487,7 @@ export function VendaRapidaView({ onSaleSaved, onNavigateToView, orcamentoInicia
       (produto.codigo || "").toLowerCase().includes(termo) ||
       (opcao.fornecedor?.fornecedorReferencia || "").toLowerCase().includes(termo)
     );
-  }).slice(0, 20);
+  }), (opcao) => encontrarPrecoCliente(produtosCliente, opcao.produto.id, opcao.fornecedor?.fornecedorId)?.vezesComprado, (opcao) => opcao.produto.nome).slice(0, 20);
 
   const produtoKeyboard = useKeyboardListNavigation<OpcaoProdutoFornecedor>({
     items: filteredProdutos,
@@ -781,14 +783,16 @@ export function VendaRapidaView({ onSaleSaved, onNavigateToView, orcamentoInicia
         && !item.itemOrigemId && parseBrazilianNumber(item.quantidade) <= 0
       );
 
+      // O produto escolhido vai sempre para o topo da lista.
       if (habitualVazioIndex >= 0) {
-        return prev.map((item, index) => index === habitualVazioIndex
-          ? { ...novoItem, precoPadrao: item.precoPadrao, precoAutorizado: item.precoAutorizado }
-          : item
-        );
+        const habitual = prev[habitualVazioIndex];
+        return [
+          { ...novoItem, precoPadrao: habitual.precoPadrao, precoAutorizado: habitual.precoAutorizado },
+          ...prev.filter((_, index) => index !== habitualVazioIndex),
+        ];
       }
 
-      return [...prev, novoItem];
+      return [novoItem, ...prev];
     });
 
     // Clear item inputs for next item

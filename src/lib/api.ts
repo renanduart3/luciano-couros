@@ -649,6 +649,9 @@ export const api = {
     updatedAt: string;
     data: string;
     desconto: number;
+    /** Valor pago na entrada mais as baixas posteriores; ajusta o pagamento da entrada. */
+    valorPago?: number;
+    formaPagamento?: string;
     vencimento?: string;
     observacao?: string;
     items: Array<{ produtoId: string; quantidade: number; unidade: string; custoUnitario: number }>;
@@ -665,6 +668,15 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(dados)
     }).then(r => handleResponse<{ pagamento: PagamentoCompra; compra: Compra }>(r)),
+  pagarComprasLote: (dados: { fornecedorId: string; compraIds: string[]; pagamentos: Array<{ data: string; valor: number; formaPagamento: string; observacao?: string }> }) =>
+    fetch(`${API_BASE}/compras/pagamentos-lote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(dados)
+    }).then(r => handleResponse<Compra[]>(r)),
+  excluirPagamentoCompra: (compraId: string, pagamentoId: string) =>
+    fetch(`${API_BASE}/compras/${encodeURIComponent(compraId)}/pagamentos/${encodeURIComponent(pagamentoId)}`, { method: "DELETE" })
+      .then(r => handleResponse<Compra>(r)),
 
   // PAGAMENTOS
   getPagamentos: () => fetch(`${API_BASE}/pagamentos`).then(r => handleResponse<Pagamento[]>(r)),

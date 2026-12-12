@@ -6,7 +6,7 @@ import { InfoTip } from "./InfoTip";
 import { ProximosEnvios } from "./ProximosEnvios";
 import { Cartao, Etiqueta, Interruptor, Selecao, botaoPrimario, botaoSecundario, campo, campoBase, rotulo } from "./automacaoUi";
 import {
-  ajudaRegras, camposRegras, type Canal, type Destinatario, type PainelAutomacao, type Regras,
+  ajudaRegras, camposRegras, NOMES_DIAS_SEMANA, type Canal, type Destinatario, type PainelAutomacao, type Regras,
   type ResumoPrevia, type SituacaoResponsaveis, type TelegramSituacao,
 } from "../lib/regrasAutomacao";
 
@@ -194,6 +194,10 @@ function EditorRegras({ valor, aoMudar, bloqueado, id }: {
   );
   const itens: { chave: string; titulo: string; ligado: boolean; alternar: (l: boolean) => void; ajuda?: string; detalhe?: React.ReactNode }[] = [
     {
+      chave: "vales", titulo: "Vales em aberto (total, emissão e dias vencidos)", ligado: !!valor.vales, ajuda: ajudaRegras.vales,
+      alternar: (l) => definir({ vales: l ? 1 : 0 }),
+    },
+    {
       chave: "vencidas", titulo: "Parcelas vencidas", ligado: !!valor.vencidas, ajuda: ajudaRegras.atraso,
       alternar: (l) => definir({ vencidas: l ? 1 : 0 }),
       detalhe: <>{numeroCampo("atraso", "com atraso acima de", { largura: "w-16" })}<span className="text-xs text-slate-600">dias,</span>
@@ -241,9 +245,25 @@ function EditorRegras({ valor, aoMudar, bloqueado, id }: {
       <div className="space-y-4">
         <div className="space-y-2">
           <p className={rotulo}>Recorrência</p>
-          <label className="flex items-center gap-2 rounded-xl border border-slate-200 p-3 text-sm text-slate-700">
-            Repetir a cada
-            <input aria-label={camposRegras.periodicidade} className={campoBase + " w-16 py-1.5"} type="number" min={1} disabled={bloqueado}
+          <div className="space-y-2 rounded-xl border border-slate-200 p-3">
+            <span className="flex items-center gap-1.5 text-sm text-slate-700">Contato nos dias <InfoTip texto={ajudaRegras.diasSemana!} /></span>
+            <div role="group" aria-label={camposRegras.diasSemana} className="flex flex-wrap gap-1">
+              {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+                const marcado = (valor.diasSemana ?? []).includes(d);
+                return (
+                  <button key={d} type="button" aria-pressed={marcado} disabled={bloqueado}
+                    onClick={() => definir({ diasSemana: marcado ? (valor.diasSemana ?? []).filter((x) => x !== d) : [...(valor.diasSemana ?? []), d].sort() })}
+                    className={`min-w-10 rounded-lg border px-2 py-1 text-xs font-bold transition disabled:opacity-50 ${marcado ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-emerald-300"}`}>
+                    {NOMES_DIAS_SEMANA[d]}
+                  </button>
+                );
+              })}
+            </div>
+            {!!valor.diasSemana?.length && <p className="text-xs text-emerald-800">Envia só nos dias marcados.</p>}
+          </div>
+          <label className={`flex items-center gap-2 rounded-xl border border-slate-200 p-3 text-sm text-slate-700 ${valor.diasSemana?.length ? "opacity-50" : ""}`}>
+            {valor.diasSemana?.length ? "Sem dias marcados: repetir a cada" : "Repetir a cada"}
+            <input aria-label={camposRegras.periodicidade} className={campoBase + " w-16 py-1.5"} type="number" min={1} disabled={bloqueado || !!valor.diasSemana?.length}
               value={Number.isNaN(valor.periodicidade) ? "" : valor.periodicidade}
               onChange={(e) => definir({ periodicidade: e.target.valueAsNumber })} />
             {valor.periodicidade === 1 ? "dia" : "dias"}
@@ -472,7 +492,8 @@ export function AutomacaoView({ clienteId }: { clienteId?: string }) {
       </Cartao>
 
       <ProximosEnvios icone={numero(3, clientesOk)} alterado={alterado} pessoas={pessoas}
-        responsaveisInfo={responsaveisInfo} aoMudarResponsaveis={setResponsaveisInfo} />
+        responsaveisInfo={responsaveisInfo} aoMudarResponsaveis={setResponsaveisInfo}
+        aoEnviar={() => { if (!alterado) chamar<PainelAutomacao>("").then(setPainel).catch(() => undefined); }} />
 
       <Cartao icone={numero(4, true)} titulo="O que enviar (padrão para todos os clientes)"
         ajuda={<InfoTip texto="Marque o que vai para o vendedor e de quanto em quanto tempo. Na ficha de um cliente dá para escolher diferente só para ele." />}>

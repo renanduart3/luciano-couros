@@ -19,6 +19,29 @@ const parcela = (clienteId: string, vencimento: string, saldo: number, vale = 1)
   ({ clienteId, cliente: "Cliente " + clienteId, vale, parcela: 1, vencimento, saldo });
 const regras = (r: Partial<Regras> = {}): Regras => ({ ...regrasIniciais, ...r });
 {
+  // Vales em aberto: emissão, saldo e dias vencidos, com o total em aberto e o vencido.
+  // 2026-12-09 é quarta (3); com contato só terça e quinta, o cliente não entra hoje.
+  const vales = [
+    { clienteId: "g", cliente: "Geraldo", vale: 12, emissao: "2026-10-02", saldo: 500, vencimento: "2026-11-27" },
+    { clienteId: "g", cliente: "Geraldo", vale: 15, emissao: "2026-11-20", saldo: 200, vencimento: "2026-12-20" },
+    { clienteId: "g", cliente: "Geraldo", vale: 9, emissao: "2026-09-01", saldo: 50, vencimento: null },
+  ];
+  const ligado = regras({ vencidas: 0, vales: 1 });
+  const [g] = selecionarAvisos([], [], hoje, ligado, () => ({}), () => undefined, [], vales);
+  assert.deepEqual(g.vales.map(v => v.vale), [9, 12, 15]);
+  const texto = mensagemVendedor("Ana", hoje, [g]);
+  assert.match(texto, /Vale #12 · emitido em 02\/10\/2026 · R\$\s?500,00 · vencido há 12 dias/);
+  assert.match(texto, /Vale #15 · emitido em 20\/11\/2026 · R\$\s?200,00 · vence 20\/12\/2026/);
+  assert.match(texto, /Vale #9 .* sem vencimento/);
+  assert.match(texto, /Total em aberto: R\$\s?750,00 · vencido: R\$\s?500,00/);
+  assert.deepEqual(motivosAviso(g), ["3 vales em aberto"]);
+  assert.equal(selecionarAvisos([], [], hoje, regras({ vencidas: 0 }), () => ({}), () => undefined, [], vales).length, 0);
+  const tercaQuinta = (id: string) => (id === "g" ? { diasSemana: [2, 4] } : {});
+  assert.equal(selecionarAvisos([], [], hoje, ligado, tercaQuinta, () => undefined, [], vales).length, 0);
+  assert.equal(selecionarAvisos([], [], "2026-12-10", ligado, tercaQuinta, () => undefined, [], vales).length, 1);
+  assert.equal(selecionarAvisos([], [], "2026-12-08", ligado, tercaQuinta, () => undefined, [], vales).length, 1);
+}
+{
   // Atraso estrito: com atraso 10, o 10º dia não entra e o 11º entra.
   const r = selecionarAvisos(
     [parcela("a", "2026-11-29", 50), parcela("a", "2026-11-28", 70, 2)], [], hoje, regras({ atraso: 10 }), () => ({}),

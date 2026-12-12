@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { Cliente, Orcamento, Produto, ProdutoHabitual, SegurancaStatus, Venda } from "../types";
 import { api } from "../lib/api";
+import { ordenarPorFrequencia } from "../lib/ordenarItens";
 import { formatCurrency, formatDate, formatDecimal, parseBrazilianNumber } from "../lib/utils";
 import { Pagination, paginate } from "./Pagination";
 import { OrcamentoComprovante } from "./OrcamentoComprovante";
@@ -236,7 +237,8 @@ export function OrcamentoView({ onLevarParaVenda, compact = false, clienteExtern
 
   const produtosFiltrados = useMemo<OpcaoProdutoFornecedor[]>(() => {
     const termo = produtoBusca.toLowerCase();
-    return produtos.flatMap((produto) => {
+    // O que o cliente compra mais vezes aparece primeiro; empate em ordem alfabética.
+    return ordenarPorFrequencia<OpcaoProdutoFornecedor>(produtos.flatMap((produto): OpcaoProdutoFornecedor[] => {
       const fornecedores = produto.fornecedores || [];
       const opcoes = fornecedores.length > 0
         ? fornecedores.map((fornecedor) => ({
@@ -250,8 +252,8 @@ export function OrcamentoView({ onLevarParaVenda, compact = false, clienteExtern
         (produto.codigo || "").toLowerCase().includes(termo) ||
         (opcao.fornecedor?.fornecedorReferencia || "").toLowerCase().includes(termo)
       );
-    }).slice(0, 20);
-  }, [produtos, produtoBusca]);
+    }), (opcao) => encontrarPrecoCliente(produtosCliente, opcao.produto.id, opcao.fornecedor?.fornecedorId)?.vezesComprado, (opcao) => opcao.produto.nome).slice(0, 20);
+  }, [produtos, produtoBusca, produtosCliente]);
 
   const produtoKeyboard = useKeyboardListNavigation<OpcaoProdutoFornecedor>({
     items: produtosFiltrados,
@@ -479,10 +481,10 @@ export function OrcamentoView({ onLevarParaVenda, compact = false, clienteExtern
 
   const adicionarItem = () => {
     if (!produtoSelecionado) return setMensagem({ tipo: "erro", texto: "Selecione um produto." });
-    if (items.some((item) =>
-      chaveVarianteProduto(item.produtoId, item.fornecedorId)
-        === chaveVarianteProduto(produtoSelecionado.id, fornecedorSelecionado?.fornecedorId)
-    )) {
+    const mesmaVariante = (item: ItemRascunhoOrcamento) => chaveVarianteProduto(item.produtoId, item.fornecedorId)
+      === chaveVarianteProduto(produtoSelecionado.id, fornecedorSelecionado?.fornecedorId);
+    // Um habitual ainda sem quantidade pode ser escolhido de novo: ele sobe preenchido para o topo.
+    if (items.some((item) => mesmaVariante(item) && parseBrazilianNumber(item.quantidade) > 0)) {
       setMensagem({ tipo: "erro", texto: `${produtoSelecionado.nome} já está neste orçamento.` });
       return;
     }
@@ -501,7 +503,8 @@ export function OrcamentoView({ onLevarParaVenda, compact = false, clienteExtern
       precoUnitario: preco,
       faltante: false
     };
-    setItems((atuais) => [...atuais, novo]);
+    // O produto escolhido entra sempre no topo da lista.
+    setItems((atuais) => [novo, ...atuais.filter((item) => !mesmaVariante(item))]);
     setProdutoSelecionado(null);
     setFornecedorSelecionado(null);
     setProdutoBusca("");

@@ -7,6 +7,7 @@ import { db, execute, isMockModeEnabled, queryAll, queryOne, runInTransaction } 
 import {
   centralInicial,
   centralSchema,
+  intervaloEnvio,
   destinatarioSchema,
   regrasSchema,
   type Central,
@@ -20,7 +21,7 @@ import {
 } from "./canaisAutomacao.js";
 import {
   diasEntre, linhasAviso, mensagemVendedor, motivosAviso, selecionarAvisos,
-  type AvisoCliente, type ContaCliente, type OrdemAberta, type ParcelaAberta, type TituloAberto,
+  type AvisoCliente, type ContaCliente, type OrdemAberta, type ParcelaAberta, type TituloAberto, type ValeAberto,
 } from "./avisosCobranca.js";
 import { whatsapp } from "./whatsapp.js";
 import type {
@@ -169,13 +170,25 @@ function ordensAbertas() {
     GROUP BY c.id, o.id HAVING SUM(v.saldoRestante) > 0.005 ORDER BY o.numeroSequencial`,
   );
 }
+// Vales com saldo (os mesmos do "Pendente" da ficha), com a emissão e o vencimento pendente mais antigo.
+function valesAbertos() {
+  return queryAll<ValeAberto>(
+    `SELECT c.id clienteId, c.nome cliente, v.numeroSequencial vale, v.data emissao, v.saldoRestante saldo,
+      COALESCE((SELECT MIN(p.vencimento) FROM vale_parcelas p
+        WHERE p.vendaId=v.id AND p.deletedAt IS NULL AND p.status='pendente' AND p.saldo>0.005), v.vencimento) vencimento
+    FROM vendas v JOIN clientes c ON c.id=v.clienteId
+    WHERE v.status='pendente' AND v.deletedAt IS NULL AND v.saldoRestante>0.005
+    AND c.ativo=1 AND c.deletedAt IS NULL
+    ORDER BY c.nome, v.data, v.numeroSequencial`,
+  );
+}
 type Lote = { pessoa: Destinatario; avisos: AvisoCliente[] };
 /** Agrupa os avisos do dia por destinatário (vendedor responsável ou administrador padrão). */
 function lotesPrevistos(dia: string, cfg: Central): Lote[] {
   const ativos = new Map(usuariosAtivos().map(p => [p.id, p]));
   const lotes = new Map<string, Lote>();
   const contas = contasClientes();
-  for (const aviso of selecionarAvisos(parcelas(), titulosAbertos(), dia, cfg.regras, excecoes, id => contas.get(id), ordensAbertas())) {
+  for (const aviso of selecionarAvisos(parcelas(), titulosAbertos(), dia, cfg.regras, excecoes, id => contas.get(id), ordensAbertas(), valesAbertos())) {
     const ids = responsaveis(aviso.clienteId);
     for (const id of new Set(ids)) {
       const pessoa = ativos.get(id);
@@ -282,7 +295,7 @@ function agenda(): AgendaAutomacao {
   const cfg = central();
   const { dia: hoje, hora } = relogio();
   const pessoas = new Map(usuariosAtivos().map(p => [p.id, p]));
-  const dados = { parcelas: parcelas(), titulos: titulosAbertos(), contas: contasClientes(), ordens: ordensAbertas() };
+  const dados = { parcelas: parcelas(), titulos: titulosAbertos(), contas: contasClientes(), ordens: ordensAbertas(), vales: valesAbertos() };
   const cacheExcecoes = new Map<string, Partial<Regras>>();
   const excecoesDe = (id: string) => {
     if (!cacheExcecoes.has(id)) cacheExcecoes.set(id, excecoes(id));
@@ -291,7 +304,7 @@ function agenda(): AgendaAutomacao {
   const avisosPorDia: Map<string, AvisoCliente>[] = [];
   for (let d = 0; d <= HORIZONTE_AGENDA; d++) {
     const dia = somarDias(hoje, d);
-    const lista = selecionarAvisos(dados.parcelas, dados.titulos, dia, cfg.regras, excecoesDe, id => dados.contas.get(id), dados.ordens);
+    const lista = selecionarAvisos(dados.parcelas, dados.titulos, dia, cfg.regras, excecoesDe, id => dados.contas.get(id), dados.ordens, dados.vales);
     avisosPorDia.push(new Map(lista.map(a => [a.clienteId, a])));
   }
   const ultimos = new Map(
@@ -311,7 +324,9 @@ function agenda(): AgendaAutomacao {
   const itens: ProximoEnvio[] = [];
   for (const [clienteId, cliente] of clientes) {
     const proprias = excecoesDe(clienteId);
-    const periodicidade = proprias.periodicidade ?? cfg.regras.periodicidade;
+    const diasSemana = proprias.diasSemana ?? cfg.regras.diasSemana ?? [];
+    // Com dias da semana marcados, o próprio filtro de dias decide; o intervalo vira 1 dia.
+    const periodicidade = intervaloEnvio({ periodicidade: proprias.periodicidade ?? cfg.regras.periodicidade, diasSemana });
     for (const pessoaId of new Set(responsaveis(clienteId))) {
       const pessoa = pessoas.get(pessoaId);
       if (!pessoa) continue;
@@ -327,7 +342,10 @@ function agenda(): AgendaAutomacao {
           if (aviso) return { dia, aviso };
         }
       };
-      const base = { clienteId, cliente, pessoaId, pessoa: pessoa.nome, periodicidade, periodicidadePropria: proprias.periodicidade !== undefined };
+      const base = {
+        clienteId, cliente, pessoaId, pessoa: pessoa.nome, periodicidade, diasSemana,
+        periodicidadePropria: proprias.periodicidade !== undefined || proprias.diasSemana !== undefined,
+      };
       if (estadoHoje) {
         // Já há registro hoje: enviado, aguardando conferência ou com falha.
         const aviso = avisosPorDia[0].get(clienteId);
@@ -381,7 +399,7 @@ export async function executarAutomacao({ ignorarHorario = false } = {}) {
       const canal = canalDisponivel(cfg, pessoa);
       // Sem canal no ar, o aviso espera o próximo ciclo em vez de registrar falha.
       if (!canal) continue;
-      const avisos = todos.filter(a => !situacao(a.clienteId, vendedorId, dia, a.regras.periodicidade));
+      const avisos = todos.filter(a => !situacao(a.clienteId, vendedorId, dia, intervaloEnvio(a.regras)));
       if (!avisos.length) continue;
       // Trocou de base no meio do ciclo: para e recomeça no próximo, já na base certa.
       if (isMockModeEnabled() !== demonstracao) return;
@@ -516,7 +534,7 @@ export function rotasAutomacao() {
         cliente: a.cliente,
         total: moeda(a.centavosVencidos / 100),
         motivos: motivosAviso(a),
-        situacao: situacao(a.clienteId, pessoa.id, dia, a.regras.periodicidade) ? "Aguardando intervalo ou revisão" : "Elegível",
+        situacao: situacao(a.clienteId, pessoa.id, dia, intervaloEnvio(a.regras)) ? "Aguardando intervalo ou revisão" : "Elegível",
       }));
       const pendentes = avisos.filter((_a, i) => clientes[i].situacao === "Elegível");
       return {

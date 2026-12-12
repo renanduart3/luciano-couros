@@ -41,6 +41,9 @@ Cada cliente segue o padrão geral, com exceções na ficha do cliente (Personal
 - **A vencer**: parcelas que vencem de hoje até N dias (0 desliga).
 - **Cheques e duplicatas a compensar**: títulos aguardando compensação com vencimento até N dias, incluindo os já vencidos (0 desliga).
 - **Saldo acima do limite**: soma de todas as parcelas em aberto, vencidas ou não, acima do valor (0 desliga).
+- **Vales em aberto**: lista cada vale com saldo, com a data de emissão, o valor e há quantos dias está vencido (pelo vencimento pendente mais antigo), e soma o total em aberto e o vencido.
+
+**Dias da semana do contato** (Recorrência): com algum dia marcado (ex.: terça e quinta), o cliente só entra nesses dias e o "repetir a cada" deixa de valer. Sem dias marcados, vale a periodicidade em dias. Na lista de Próximos envios esses clientes aparecem como "às Ter, Qui".
 
 Todo dia, a partir do horário escolhido, a rotina do servidor monta **uma mensagem por vendedor** com todos os clientes dele que entraram em alguma regra. No Telegram vai em texto; no WhatsApp, em PDF. Cada cliente avisado vira uma linha no histórico (com o texto enviado), o que impede repetir o mesmo cliente para a mesma pessoa no mesmo dia e controla o intervalo entre avisos. **Executar agora** dispara a rotina fora do horário, com as mesmas travas.
 

@@ -182,6 +182,10 @@ function EditorRegras({ valor, aoMudar, bloqueado, id }: {
   valor: Regras; aoMudar: (r: Regras) => void; bloqueado: boolean; id: string;
 }) {
   const definir = (r: Partial<Regras>) => aoMudar({ ...valor, ...r });
+  // O simples fica à mostra; o resto abre em "Mais opções" (já aberto se alguma delas estiver em uso).
+  const usaAvancado = valor.aVencer > 0 || !!valor.ordens || valor.titulos > 0 || valor.limite > 0 || valor.atraso > 0 || valor.minimo > 0
+    || !!valor.observacao;
+  const [maisOpcoes, setMaisOpcoes] = useState(usaAvancado);
   const numeroCampo = (nome: keyof Regras, rotuloTexto: string, opcoes: { min?: number; passo?: number; prefixo?: string; largura?: string } = {}) => (
     <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
       {rotuloTexto}
@@ -192,7 +196,7 @@ function EditorRegras({ valor, aoMudar, bloqueado, id }: {
         onChange={(e) => definir({ [nome]: e.target.valueAsNumber })} />
     </label>
   );
-  const itens: { chave: string; titulo: string; ligado: boolean; alternar: (l: boolean) => void; ajuda?: string; detalhe?: React.ReactNode }[] = [
+  const itens: { chave: string; titulo: string; ligado: boolean; alternar: (l: boolean) => void; ajuda?: string; detalhe?: React.ReactNode; avancado?: boolean }[] = [
     {
       chave: "vales", titulo: "Vales em aberto (total, emissão e dias vencidos)", ligado: !!valor.vales, ajuda: ajudaRegras.vales,
       alternar: (l) => definir({ vales: l ? 1 : 0 }),
@@ -200,25 +204,25 @@ function EditorRegras({ valor, aoMudar, bloqueado, id }: {
     {
       chave: "vencidas", titulo: "Parcelas vencidas", ligado: !!valor.vencidas, ajuda: ajudaRegras.atraso,
       alternar: (l) => definir({ vencidas: l ? 1 : 0 }),
-      detalhe: <>{numeroCampo("atraso", "com atraso acima de", { largura: "w-16" })}<span className="text-xs text-slate-600">dias,</span>
+      detalhe: maisOpcoes && <>{numeroCampo("atraso", "com atraso acima de", { largura: "w-16" })}<span className="text-xs text-slate-600">dias,</span>
         {numeroCampo("minimo", "somando ao menos", { prefixo: "R$", passo: 0.01, largura: "w-28" })}</>,
     },
     {
-      chave: "aVencer", titulo: "Parcelas a vencer", ligado: valor.aVencer > 0, ajuda: ajudaRegras.aVencer,
+      chave: "aVencer", avancado: true, titulo: "Parcelas a vencer", ligado: valor.aVencer > 0, ajuda: ajudaRegras.aVencer,
       alternar: (l) => definir({ aVencer: l ? 3 : 0 }),
       detalhe: <>{numeroCampo("aVencer", "que vencem nos próximos", { min: 1, largura: "w-16" })}<span className="text-xs text-slate-600">dias</span></>,
     },
     {
-      chave: "ordens", titulo: "Ordens de cobrança em aberto", ligado: !!valor.ordens, ajuda: ajudaRegras.ordens,
+      chave: "ordens", avancado: true, titulo: "Ordens de cobrança em aberto", ligado: !!valor.ordens, ajuda: ajudaRegras.ordens,
       alternar: (l) => definir({ ordens: l ? 1 : 0 }),
     },
     {
-      chave: "titulos", titulo: "Cheques e duplicatas a compensar", ligado: valor.titulos > 0, ajuda: ajudaRegras.titulos,
+      chave: "titulos", avancado: true, titulo: "Cheques e duplicatas a compensar", ligado: valor.titulos > 0, ajuda: ajudaRegras.titulos,
       alternar: (l) => definir({ titulos: l ? 5 : 0 }),
       detalhe: <>{numeroCampo("titulos", "com vencimento até", { min: 1, largura: "w-16" })}<span className="text-xs text-slate-600">dias (inclui os já vencidos)</span></>,
     },
     {
-      chave: "limite", titulo: "Saldo devedor acima de um valor", ligado: valor.limite > 0, ajuda: ajudaRegras.limite,
+      chave: "limite", avancado: true, titulo: "Saldo devedor acima de um valor", ligado: valor.limite > 0, ajuda: ajudaRegras.limite,
       alternar: (l) => definir({ limite: l ? 1000 : 0 }),
       detalhe: numeroCampo("limite", "acima de", { prefixo: "R$", passo: 0.01, largura: "w-28" }),
     },
@@ -228,7 +232,7 @@ function EditorRegras({ valor, aoMudar, bloqueado, id }: {
       <div className="space-y-2">
         <p className={rotulo}>O que enviar ao vendedor</p>
         <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-          {itens.map((item) => (
+          {itens.filter((item) => maisOpcoes || !item.avancado).map((item) => (
             <li key={item.chave} className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5 ${item.ligado ? "" : "bg-slate-50/60"}`}>
               <label className="inline-flex min-w-[15rem] items-center gap-2 text-sm font-bold text-slate-800">
                 <input type="checkbox" className="h-4 w-4 accent-emerald-600" disabled={bloqueado} checked={item.ligado}
@@ -240,7 +244,13 @@ function EditorRegras({ valor, aoMudar, bloqueado, id }: {
             </li>
           ))}
         </ul>
-        <p className="text-xs text-slate-500">Cada cliente enviado mostra também o saldo devedor da ficha e o bônus, se houver.</p>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <span>Cada cliente enviado mostra também o saldo devedor da ficha e o bônus, se houver.</span>
+          <button type="button" className="ml-auto font-bold text-emerald-700 hover:underline" aria-expanded={maisOpcoes}
+            onClick={() => setMaisOpcoes((m) => !m)}>
+            {maisOpcoes ? "Menos opções" : "Mais opções"}
+          </button>
+        </div>
       </div>
       <div className="space-y-4">
         <div className="space-y-2">
@@ -261,20 +271,23 @@ function EditorRegras({ valor, aoMudar, bloqueado, id }: {
             </div>
             {!!valor.diasSemana?.length && <p className="text-xs text-emerald-800">Envia só nos dias marcados.</p>}
           </div>
-          <label className={`flex items-center gap-2 rounded-xl border border-slate-200 p-3 text-sm text-slate-700 ${valor.diasSemana?.length ? "opacity-50" : ""}`}>
+          {!valor.diasSemana?.length && !maisOpcoes && (
+            <p className="text-xs text-slate-500">Sem dias marcados: avisa a cada {valor.periodicidade} {valor.periodicidade === 1 ? "dia" : "dias"}.</p>
+          )}
+          {maisOpcoes && <label className={`flex items-center gap-2 rounded-xl border border-slate-200 p-3 text-sm text-slate-700 ${valor.diasSemana?.length ? "opacity-50" : ""}`}>
             {valor.diasSemana?.length ? "Sem dias marcados: repetir a cada" : "Repetir a cada"}
             <input aria-label={camposRegras.periodicidade} className={campoBase + " w-16 py-1.5"} type="number" min={1} disabled={bloqueado || !!valor.diasSemana?.length}
               value={Number.isNaN(valor.periodicidade) ? "" : valor.periodicidade}
               onChange={(e) => definir({ periodicidade: e.target.valueAsNumber })} />
             {valor.periodicidade === 1 ? "dia" : "dias"}
             <InfoTip texto={ajudaRegras.periodicidade!} />
-          </label>
+          </label>}
         </div>
-        <label className="block space-y-2">
+        {maisOpcoes && <label className="block space-y-2">
           <span className={rotulo + " block"}>{camposRegras.observacao}</span>
           <textarea aria-label={camposRegras.observacao} className={campo} disabled={bloqueado} maxLength={500} rows={3}
             placeholder="Ex.: ligar antes de visitar" value={valor.observacao ?? ""} onChange={(e) => definir({ observacao: e.target.value })} />
-        </label>
+        </label>}
       </div>
     </div>
   );
@@ -372,7 +385,7 @@ export function AutomacaoView({ clienteId }: { clienteId?: string }) {
   if (clienteId) {
     const selecionados = painel.destinatarios ?? [];
     return (
-      <fieldset disabled={ocupado} className="automacao-cobranca space-y-4">
+      <fieldset disabled={ocupado} className="automacao-cobranca min-w-0 space-y-4">
         <Cartao icone={<Users size={18} />} titulo="Responsáveis pela cobrança"
           ajuda={<InfoTip texto="Cada pessoa escolhida recebe pelo bot do Telegram os avisos deste cliente. Sem ninguém, a automação não envia nada deste cliente." />}
           acoes={selecionados.length
@@ -413,7 +426,7 @@ export function AutomacaoView({ clienteId }: { clienteId?: string }) {
     </span>
   );
   return (
-    <fieldset disabled={ocupado} className="automacao-cobranca space-y-5">
+    <fieldset disabled={ocupado} className="automacao-cobranca min-w-0 space-y-5">
       {convidando && (
         <ConviteModal pessoa={convidando} aoFechar={() => setConvidando(undefined)} aoVincular={mesclarVinculos} />
       )}

@@ -154,6 +154,8 @@ export interface ProximoEnvio {
   atrasadoDesde?: string;
   /** Para quem já recebeu hoje: o envio seguinte previsto. */
   seguinte?: string;
+  /** Todos os dias com envio previsto no horizonte (o primeiro é `dia`), com os saldos de hoje. */
+  diasPrevistos?: string[];
 }
 export interface AgendaAutomacao {
   hoje: string;

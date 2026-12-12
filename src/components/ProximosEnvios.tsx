@@ -37,7 +37,7 @@ const etiquetas: Record<SituacaoEnvio, { cor: "verde" | "ambar" | "vermelho" | "
 function Periodicidade({ item, aoSalvar }: { item: ProximoEnvio; aoSalvar: (valor: number | null) => Promise<void> }) {
   // Contato em dias fixos da semana: troca na ficha do cliente (ou no padrão geral).
   if (item.diasSemana?.length) return (
-    <span className="text-xs text-slate-600" title="Dias da semana do contato. Mude na ficha do cliente ou no padrão geral.">
+    <span className="whitespace-nowrap text-xs font-bold text-emerald-800" title="Dias da semana do contato. Mude na ficha do cliente ou no padrão geral.">
       às {descreverDiasSemana(item.diasSemana)}
     </span>
   );
@@ -54,7 +54,7 @@ function PeriodicidadeEditavel({ item, aoSalvar }: { item: ProximoEnvio; aoSalva
     try { await aoSalvar(v); } finally { setSalvando(false); }
   };
   return (
-    <span className="inline-flex items-center gap-1 text-xs text-slate-600">
+    <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-slate-600">
       a cada
       <input aria-label={"Periodicidade de " + item.cliente} type="number" min={1} max={365} disabled={salvando}
         className={campoBase + " w-14 px-2 py-1 text-xs"} value={valor}
@@ -131,17 +131,14 @@ export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarRespo
   const pendentesHoje = agenda?.itens.filter((i) => i.dia === agenda.hoje && ["saindo", "aguardando canal", "sem destino", "desligado"].includes(i.situacao)) ?? [];
   const passouHorario = !!agenda && agenda.hora >= agenda.horario;
   const conferir = agenda?.itens.filter((i) => i.situacao === "conferir" || i.situacao === "falhou") ?? [];
-  const limite = agenda ? new Date(Date.parse(agenda.hoje) + dias * 86400000).toISOString().slice(0, 10) : "";
-  // O que já saiu hoje vai para Últimas mensagens; aqui ele reaparece só no próximo dia previsto.
-  const visiveis = (agenda?.itens ?? []).flatMap((i): ProximoEnvio[] =>
-    i.situacao !== "enviado" ? [i]
-      : i.seguinte ? [{ ...i, dia: i.seguinte, situacao: "agendado", ultimoEnvio: agenda!.hoje, seguinte: undefined }] : [])
-    .filter((i) => i.dia < limite)
-    .sort((a, b) => a.dia.localeCompare(b.dia) || a.cliente.localeCompare(b.cliente, "pt-BR"));
-  const grupos = new Map<string, ProximoEnvio[]>();
-  for (const i of visiveis) grupos.set(i.dia, [...(grupos.get(i.dia) ?? []), i]);
-  if (agenda && !grupos.has(agenda.hoje)) grupos.set(agenda.hoje, []);
-  const ordenados = [...grupos.entries()].sort(([a], [b]) => a.localeCompare(b));
+  // Colunas: os próximos N dias a partir de hoje. Linhas: um cliente por responsável.
+  const colunas = agenda ? Array.from({ length: dias }, (_, n) => new Date(Date.parse(agenda.hoje) + n * 86400000).toISOString().slice(0, 10)) : [];
+  const limite = colunas[colunas.length - 1] ?? "";
+  const previstosDe = (i: ProximoEnvio) => new Set(i.diasPrevistos?.length ? i.diasPrevistos : [i.dia]);
+  const linhas = (agenda?.itens ?? [])
+    .filter((i) => [...previstosDe(i)].some((d) => d <= limite))
+    .sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR") || a.pessoa.localeCompare(b.pessoa, "pt-BR"));
+  const enviosNoDia = (dia: string) => linhas.filter((i) => previstosDe(i).has(dia)).length;
   // O sistema ligou depois do horário de hoje: o envio de hoje saiu (ou sai) atrasado, mas sai.
   const ligouAtrasado = !!agenda && diaDe(agenda.ligadoDesde) === agenda.hoje && horaDe(agenda.ligadoDesde) > agenda.horario;
 
@@ -205,62 +202,82 @@ export function ProximosEnvios({ icone, alterado, responsaveisInfo, aoMudarRespo
           {alterado && <p className="text-xs text-amber-700">Há alterações não salvas: a agenda mostra as regras salvas.</p>}
           {aviso && <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{aviso}</p>}
 
-          <div className="max-h-[32rem] space-y-3 overflow-auto pr-1">
-            {ordenados.map(([dia, itens]) => (
-              <section key={dia} aria-label={dia === agenda.hoje ? "Para enviar hoje" : tituloDia(dia, agenda.hoje)}
-                className={dia === agenda.hoje ? "rounded-2xl border-2 border-emerald-200 bg-emerald-50/40 p-3" : ""}>
-                <h4 className={`${rotulo} ${dia === agenda.hoje ? "text-emerald-900" : "sticky top-0 z-[1] bg-white"} flex flex-wrap items-center gap-2 py-1`}>
-                  {dia === agenda.hoje ? `Para enviar hoje · ${semana(dia)} ${dataCurta(dia)}` : tituloDia(dia, agenda.hoje)}
-                  {dia === agenda.hoje && <span className="normal-case tracking-normal text-emerald-800">a partir das {agenda.horario}</span>}
-                  <span className="ml-auto normal-case tracking-normal text-slate-500">{itens.length} {itens.length === 1 ? "cliente" : "clientes"}</span>
-                </h4>
-                {itens.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2 text-sm text-slate-500">
-                    {dia === agenda.hoje && enviadosHoje ? "Tudo o que era de hoje já foi enviado." : "Nada para enviar hoje."}
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-                    {itens.map((i) => {
-                      const e = etiquetas[i.situacao];
+          {linhas.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-slate-300 px-3 py-4 text-center text-sm text-slate-500">
+              Nenhum envio previsto nos próximos {dias} dias.
+            </p>
+          ) : (
+            <div className="max-h-[32rem] overflow-auto rounded-xl border border-slate-200">
+              <table className="w-full border-collapse text-sm">
+                <thead className="sticky top-0 z-[2] bg-slate-50">
+                  <tr>
+                    <th className={rotulo + " sticky left-0 z-[3] min-w-[12rem] bg-slate-50 px-3 py-2 text-left"}>Cliente</th>
+                    <th className={rotulo + " px-2 py-2 text-left"}>Frequência</th>
+                    {colunas.map((dia) => {
+                      const ehHoje = dia === agenda.hoje;
                       return (
-                        <li key={i.clienteId + i.pessoaId} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
-                          <span className="min-w-[10rem] flex-1">
-                            <span className="block font-bold text-slate-900">{i.cliente}</span>
-                            <span className="text-xs text-slate-500">
-                              para {i.pessoa}
-                              {i.motivos.length > 0 && <> · {i.motivos.join(" · ")}</>}
-                            </span>
-                          </span>
-                          <span className="text-xs text-slate-500">
-                            {i.ultimoEnvio ? `último ${dataCurta(i.ultimoEnvio)}` : "primeiro aviso"}
-                            {i.seguinte && <> · próximo {dataCurta(i.seguinte)}</>}
-                          </span>
-                          <Periodicidade item={i} aoSalvar={(v) => salvarPeriodicidade(i, v)} />
-                          <span className="inline-flex items-center gap-1">
-                            {i.atrasadoDesde && <Etiqueta cor="ambar">previsto {dataCurta(i.atrasadoDesde)}</Etiqueta>}
-                            <Etiqueta cor={e.cor}>{e.texto}</Etiqueta>
-                            {e.ajuda && <InfoTip texto={e.ajuda} />}
-                          </span>
-                        </li>
+                        <th key={dia} scope="col" className={`min-w-[3.25rem] px-1 py-2 text-center text-[11px] ${ehHoje ? "bg-emerald-100 text-emerald-900" : "text-slate-600"}`}>
+                          <span className="block font-extrabold uppercase">{ehHoje ? "Hoje" : semana(dia)}</span>
+                          <span className="block font-normal">{dataCurta(dia)}</span>
+                          <span className="block font-normal text-slate-400">{enviosNoDia(dia) || "—"}</span>
+                        </th>
                       );
                     })}
-                  </ul>
-                )}
-                {dia === agenda.hoje && enviadosHoje > 0 && (
-                  <p className="mt-2 flex items-center gap-1.5 text-xs text-emerald-800">
-                    <Check size={13} /> {enviadosHoje} {enviadosHoje === 1 ? "envio de hoje já saiu e está" : "envios de hoje já saíram e estão"} em Últimas mensagens.
-                  </p>
-                )}
-              </section>
-            ))}
-          </div>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {linhas.map((i) => {
+                    const previstos = previstosDe(i);
+                    const e = etiquetas[i.situacao];
+                    return (
+                      <tr key={i.clienteId + i.pessoaId} className="bg-white">
+                        <td className="sticky left-0 z-[1] bg-white px-3 py-2">
+                          <span className="block font-bold text-slate-900">{i.cliente}</span>
+                          <span className="block text-xs text-slate-500">
+                            para {i.pessoa} · {i.ultimoEnvio ? `último ${dataCurta(i.ultimoEnvio)}` : "primeiro aviso"}
+                          </span>
+                          {i.motivos.length > 0 && <span className="block text-[11px] text-slate-400">{i.motivos.join(" · ")}</span>}
+                        </td>
+                        <td className="px-2 py-2"><Periodicidade item={i} aoSalvar={(v) => salvarPeriodicidade(i, v)} /></td>
+                        {colunas.map((dia) => {
+                          const ehHoje = dia === agenda.hoje;
+                          const marcado = previstos.has(dia);
+                          return (
+                            <td key={dia} className={`px-1 py-2 text-center ${ehHoje ? "bg-emerald-50/60" : ""}`}
+                              aria-label={marcado ? `${i.cliente}: envio ${ehHoje ? "hoje" : "em " + dataCurta(dia)}` : undefined}>
+                              {!marcado ? <span className="text-slate-200">·</span>
+                                : ehHoje ? (
+                                  <span className="inline-flex flex-col items-center gap-0.5">
+                                    <span className="inline-flex items-center gap-0.5 whitespace-nowrap"><Etiqueta cor={e.cor}>{e.texto}</Etiqueta>{e.ajuda && <InfoTip texto={e.ajuda} />}</span>
+                                    {i.atrasadoDesde && <span className="text-[10px] text-amber-700">previsto {dataCurta(i.atrasadoDesde)}</span>}
+                                  </span>
+                                ) : (
+                                  <span title={`Envio previsto ${dataCurta(dia)}`} className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white">
+                                    <Check size={13} />
+                                  </span>
+                                )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {enviadosHoje > 0 && (
+            <p className="flex items-center gap-1.5 text-xs text-emerald-800">
+              <Check size={13} /> {enviadosHoje} {enviadosHoje === 1 ? "envio de hoje já saiu e está" : "envios de hoje já saíram e estão"} em Últimas mensagens.
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
             <CalendarClock size={14} />
             Mostrando {dias} dias.
-            {[7, 14, agenda.horizonte].filter((n) => n !== dias).map((n) => (
+            {[7, 14].filter((n) => n !== dias).map((n) => (
               <button key={n} type="button" className="font-bold text-emerald-700 hover:underline" onClick={() => setDias(n)}>Ver {n} dias</button>
             ))}
-            <span className="ml-auto">Mude a periodicidade de um cliente aqui ou na ficha (Automação de cobrança).</span>
+            <span className="ml-auto">Os dias de contato de cada cliente mudam na ficha (Automação de cobrança).</span>
           </div>
         </div>
       )}

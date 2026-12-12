@@ -334,13 +334,19 @@ function agenda(): AgendaAutomacao {
       const estadoHoje = deHoje.get(chave);
       let ultimo = ultimos.get(chave);
       // Primeiro dia em que o cliente entra nas regras e o intervalo desde o último envio já passou.
-      const proximo = (inicio: number) => {
+      const proximo = (inicio: number, desde = ultimo) => {
         for (let d = inicio; d <= HORIZONTE_AGENDA; d++) {
           const dia = somarDias(hoje, d);
-          if (ultimo && diasEntre(ultimo, dia) < periodicidade) continue;
+          if (desde && diasEntre(desde, dia) < periodicidade) continue;
           const aviso = avisosPorDia[d].get(clienteId);
-          if (aviso) return { dia, aviso };
+          if (aviso) return { dia, aviso, d };
         }
+      };
+      // Todos os dias previstos no horizonte, a partir de um envio (simula os envios seguintes).
+      const previstos = (inicio: number, desde = ultimo) => {
+        const dias: string[] = [];
+        for (let achado = proximo(inicio, desde); achado; achado = proximo(achado.d + 1, achado.dia)) dias.push(achado.dia);
+        return dias;
       };
       const base = {
         clienteId, cliente, pessoaId, pessoa: pessoa.nome, periodicidade, diasSemana,
@@ -355,6 +361,7 @@ function agenda(): AgendaAutomacao {
           ...base, dia: hoje, motivos: aviso ? motivosAviso(aviso) : [], ultimoEnvio: ultimoAnterior,
           situacao: estadoHoje === "enviado" ? "enviado" : estadoHoje === "falhou" ? "falhou" : "conferir",
           seguinte: estadoHoje === "enviado" ? proximo(1)?.dia : undefined,
+          diasPrevistos: [hoje, ...previstos(1, hoje)],
         });
         continue;
       }
@@ -370,6 +377,7 @@ function agenda(): AgendaAutomacao {
       itens.push({
         ...base, dia: achado.dia, situacao, motivos: motivosAviso(achado.aviso), ultimoEnvio: ultimo,
         atrasadoDesde: ehHoje && previsto && previsto < hoje ? previsto : undefined,
+        diasPrevistos: [achado.dia, ...previstos(achado.d + 1, achado.dia)],
       });
     }
   }

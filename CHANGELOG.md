@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## 1.52.1 — 12/12/2026
+
+- Automação de cobrança › **Próximos envios** agora é uma tabela: cada cliente numa linha e os próximos dias nas colunas, com um sinal verde nos dias em que o aviso sai. A coluna de hoje mostra a situação do envio. Quem tem dias fixos aparece como "às Ter, Qui".
+- Automação de cobrança › **O que enviar** ficou mais simples: à mostra só **Vales em aberto**, **Parcelas vencidas** e os **dias de contato**. As demais opções estão em **Mais opções** e continuam funcionando.
+
 ## 1.52.0 — 12/12/2026
 
 - Venda, orçamento e compra: o produto escolhido entra sempre **no topo da lista**. As listas carregadas e a busca de produtos mostram primeiro o que o cliente mais compra, depois em ordem alfabética.

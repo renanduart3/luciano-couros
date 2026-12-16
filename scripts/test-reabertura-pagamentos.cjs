@@ -384,16 +384,16 @@ async function main() {
     await conferirVale(valeCredito.id, 1000, 0);
     console.log('OK: crédito mantém valores editados e rejeita soma divergente sem alterar saldo');
 
-    const vale12 = await criarVale(1200);
-    const lista12 = Array.from({ length: 12 }, (_, i) => ({ ...titulo, numeroDocumento: `DOZE-${i}`, valor: 100 }));
-    await pagar([{ vendaId: vale12.id, valor: 1200 }], { formaPagamento: 'duplicata_emitente', titulos: [...lista12, { ...titulo, numeroDocumento: 'EXTRA', valor: 100 }], valorRecebido: 1300 }).then(() => assert.fail('13 títulos não devem passar'), e => assert.ok(e.message.includes('12')));
-    const recibo12 = await pagar([{ vendaId: vale12.id, valor: 1200 }], { formaPagamento: 'duplicata_emitente', titulos: lista12 });
+    const vale12 = await criarVale(3600);
+    const lista12 = Array.from({ length: 36 }, (_, i) => ({ ...titulo, numeroDocumento: `DOZE-${i}`, valor: 100 }));
+    await pagar([{ vendaId: vale12.id, valor: 3600 }], { formaPagamento: 'duplicata_emitente', titulos: [...lista12, { ...titulo, numeroDocumento: 'EXTRA', valor: 100 }], valorRecebido: 3700 }).then(() => assert.fail('37 títulos não devem passar'), e => assert.ok(e.message.includes('36')));
+    const recibo12 = await pagar([{ vendaId: vale12.id, valor: 3600 }], { formaPagamento: 'duplicata_emitente', titulos: lista12 });
     const dados12 = await request('GET', `/recebimentos-cliente/${recibo12.id}/gerenciar`);
-    assert.equal(dados12.titulos.length, 12);
-    const parcial12 = await request('PUT', `/recebimentos-cliente/${recibo12.id}`, { pin, status: 'compensado', data: '2026-09-08', formaPagamento: 'duplicata_emitente', valorRecebido: 1140, distribuicaoAutomatica: true, alocacoes: [], titulos: dados12.titulos.map((t, i) => i === 0 ? { ...t, valor: 40 } : t) });
+    assert.equal(dados12.titulos.length, 36);
+    const parcial12 = await request('PUT', `/recebimentos-cliente/${recibo12.id}`, { pin, status: 'compensado', data: '2026-09-08', formaPagamento: 'duplicata_emitente', valorRecebido: 3540, distribuicaoAutomatica: true, alocacoes: [], titulos: dados12.titulos.map((t, i) => i === 0 ? { ...t, valor: 40 } : t) });
     assert.equal(parcial12.titulos[0].valorOriginal, 100); assert.equal(parcial12.titulos[0].valor, 40);
-    await conferirVale(vale12.id, 1140, 60);
-    console.log('OK: 12 títulos aceitos, 13 bloqueados e valor original preservado no pagamento parcial');
+    await conferirVale(vale12.id, 3540, 60);
+    console.log('OK: 36 títulos aceitos, 37 bloqueados e valor original preservado no pagamento parcial');
 
     const flexA = await criarVale(600), flexB = await criarVale(400);
     const flex = await request('POST', '/ordens-cobranca', { clienteId: cliente.id, dataEmissao: '2026-09-08', vendaIds: [flexA.id, flexB.id] });

@@ -1,3 +1,6 @@
+/** Máximo de cheques/boletos (linhas) num mesmo pagamento. */
+export const LIMITE_TITULOS_PAGAMENTO = 36;
+
 export const FORMAS_PAGAMENTO = [
   { value: "avista_dinheiro", label: "À VISTA DINHEIRO" },
   { value: "avista_debito", label: "À VISTA DÉBITO" },

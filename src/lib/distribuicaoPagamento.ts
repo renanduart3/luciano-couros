@@ -1,5 +1,8 @@
+import { LIMITE_TITULOS_PAGAMENTO } from "./pagamentos";
+
+// Cobre a grade de cheques/boletos (a maior divisão); cartão e renegociação limitam a 12 na própria tela.
 export function distribuirCentavos(total: number, quantidade: number): number[] {
-  if (!Number.isInteger(quantidade) || quantidade < 1 || quantidade > 12) return [];
+  if (!Number.isInteger(quantidade) || quantidade < 1 || quantidade > LIMITE_TITULOS_PAGAMENTO) return [];
   const centavos = Math.max(0, Math.round(total * 100));
   return Array.from({ length: quantidade }, (_, i) => (Math.floor(centavos / quantidade) + (i < centavos % quantidade ? 1 : 0)) / 100);
 }

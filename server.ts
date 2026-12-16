@@ -4,6 +4,7 @@ import { ultimoPrecoDevolucao, itensElegiveisDevolucao, resolverLinhaDevolucao, 
 import { ajustarPlanilhasAoLimite, rotasPlanilhas } from "./server/planilhas.js";
 import { anexarFinanceiroVales, pagamentosConfirmadosSql } from "./server/posicaoFinanceira.js";
 import { totalItemVenda, totaisVenda, validarTotalEsperado } from "./src/lib/totaisVenda.js";
+import { LIMITE_TITULOS_PAGAMENTO } from "./src/lib/pagamentos.js";
 import { valorItemRelatorioSql } from "./server/valorItemRelatorio.js";
 import { relatorioValesCliente } from "./server/relatorioValesCliente.js";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -660,7 +661,7 @@ const FORMAS_PAGAMENTO_CLIENTE = new Set([
 const TIPOS_TITULO_PAGAMENTO = new Set([
   "cheque_emitente", "cheque_terceiro", "duplicata_emitente", "duplicata_terceiro"
 ]);
-const LIMITE_TITULOS_RECEBIMENTO = 12;
+const LIMITE_TITULOS_RECEBIMENTO = LIMITE_TITULOS_PAGAMENTO;
 
 function ehTituloPagamento(formaPagamento: string) {
   return TIPOS_TITULO_PAGAMENTO.has(formaPagamento);

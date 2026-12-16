@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { TituloRecebimento } from "../types";
 import { api } from "../lib/api";
-import { ehDuplicata, ehTituloPagamento, ehTituloTerceiro } from "../lib/pagamentos";
+import { LIMITE_TITULOS_PAGAMENTO, ehDuplicata, ehTituloPagamento, ehTituloTerceiro } from "../lib/pagamentos";
 
 import { distribuirCentavos } from "../lib/distribuicaoPagamento";
 import { somarMesesVencimento } from "../lib/datasPagamento";
@@ -33,7 +33,7 @@ const novoTitulo = (tipo: string, nome = "", documento = ""): TituloRecebimento 
   numeroDocumento: "",
 });
 
-export function TitulosPagamentoEditor({ formaPagamento, clienteId, clienteNome, clienteDocumento, valorPagamento, titulos, onChange, referenciaPagamento, limiteLinhas = 12, editarStatus = false, mostrarObservacao = true }: Props) {
+export function TitulosPagamentoEditor({ formaPagamento, clienteId, clienteNome, clienteDocumento, valorPagamento, titulos, onChange, referenciaPagamento, limiteLinhas = LIMITE_TITULOS_PAGAMENTO, editarStatus = false, mostrarObservacao = true }: Props) {
   const [manual, setManual] = useState(() => titulos.some(t => Boolean(t.id) || t.valorManual === true));
   const habilitado = ehTituloPagamento(formaPagamento);
   const terceiro = ehTituloTerceiro(formaPagamento);

@@ -70,7 +70,7 @@ export function DemonstrativoOrdemConteudo({ ordem }: { ordem: OrdemCobranca }) 
                 <thead className="bg-white"><tr><th className="w-32 whitespace-nowrap px-1.5 py-2 text-left text-[10px]">Data / vencimento</th><th className="p-2 text-left">Forma / documento</th><th className="w-28 p-2 text-left">Situação</th><th className="w-28 p-2 text-right">Valor</th></tr></thead>
                 <tbody>{resumo.linhas.map(l => <tr key={l.id} className="border-t border-slate-200">
                   <td className="whitespace-nowrap px-1.5 py-2 text-[10px]">{formatDate(l.data)}</td>
-                  <td className="p-2 break-words">{l.forma}{l.referencia && ` · #${l.referencia}`}{l.titular && ` - ${l.titular}`}{l.documentoTitular && ` · CPF/CNPJ: ${l.documentoTitular}`}</td>
+                  <td className="p-2 break-words">{l.forma}{l.referencia && ` · #${l.referencia}`}{l.titular && ` - ${l.titular}`}{l.documentoTitular && <span className="block text-[10px] text-slate-600">CPF/CNPJ: {l.documentoTitular}</span>}</td>
                   <td className={`p-2 ${l.status === 'compensado' ? 'text-emerald-800' : 'text-amber-900'}`}>{l.status === 'compensado' ? 'Pago' : l.status === 'recusado' ? 'Recusado' : 'Aguardando'}</td>
                   <td className="p-2 text-right font-mono whitespace-nowrap">{formatCurrency(l.valor)}</td>
                 </tr>)}</tbody>
@@ -78,6 +78,7 @@ export function DemonstrativoOrdemConteudo({ ordem }: { ordem: OrdemCobranca }) 
                   <tr><td colSpan={3} className="p-2">TOTAL</td><td className="p-2 text-right font-mono">{formatCurrency(resumo.pago)}</td></tr>
                 </tfoot>
               </table></div>
+              {resumo.linhas.some(l => l.titulo) && <p className="mt-1 text-[9px] text-slate-500">CE cheque emitente · CT cheque terceiro · DE duplicata emitente · DT duplicata terceiro</p>}
               {!ordem.pagamentos?.length && <p className="text-xs text-slate-500">Nenhum pagamento registrado.</p>}
             </div>
 

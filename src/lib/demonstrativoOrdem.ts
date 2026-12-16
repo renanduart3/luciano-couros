@@ -1,6 +1,11 @@
 import { financeiroOrdem, valoresConfirmados } from "./financeiro";
 import { OrdemCobranca } from "../types";
-import { FORMAS_PAGAMENTO, ehTituloTerceiro } from "./pagamentos";
+import { FORMAS_PAGAMENTO } from "./pagamentos";
+
+// Siglas curtas para cheques e duplicatas no demonstrativo (CE, CT, DE, DT).
+export const SIGLAS_TITULO: Record<string, string> = {
+  cheque_emitente: "CE", cheque_terceiro: "CT", duplicata_emitente: "DE", duplicata_terceiro: "DT",
+};
 
 const centavos = (v: number) => Math.round(Number(v || 0) * 100);
 export function totaisValesOrdem(ordem: OrdemCobranca) {
@@ -28,14 +33,20 @@ export function demonstrativoOrdem(ordem: OrdemCobranca) {
       const proporcao = grupo === "compensado" && totalConfirmado > 0 ? dinheiroConfirmado / totalConfirmado : fator;
       return (Math.round(depois * proporcao) - Math.round(antes * proporcao)) / 100;
     };
-    const documentos = p.titulos.length ? p.titulos.map((t, i) => ({
-      id: `${p.id}-${t.id || i}`, data: t.vencimento || p.data, forma,
-      referencia: t.numeroDocumento || String(i + 1), titular: t.nomeTitular?.trim() || "",
-      // Cheque e duplicata de terceiro identificam quem responde pelo título.
-      documentoTitular: ehTituloTerceiro(t.tipo || p.formaPagamento) ? t.documentoTitular?.trim() || "" : "",
-      valor: ratear(t.valor, t.status || "aguardando"),
-      status: t.status || "aguardando", titulo: true,
-    })) : p.valorRecebido > 0 ? [{
+    const documentos = p.titulos.length ? p.titulos.map((t, i) => {
+      const tipo = t.tipo || p.formaPagamento;
+      const sigla = SIGLAS_TITULO[tipo];
+      return {
+        id: `${p.id}-${t.id || i}`, data: t.vencimento || p.data,
+        // Ex.: "DE 3/8" — sigla do título e a parcela dentro do pagamento.
+        forma: sigla ? `${sigla} ${i + 1}/${p.titulos.length}` : forma,
+        referencia: t.numeroDocumento || String(i + 1), titular: t.nomeTitular?.trim() || "",
+        // Todo título identifica o CPF/CNPJ de quem responde por ele; no emitente, cai no documento do cliente.
+        documentoTitular: t.documentoTitular?.trim() || (tipo.endsWith("_emitente") ? ordem.clienteDocumento?.trim() || "" : ""),
+        valor: ratear(t.valor, t.status || "aguardando"),
+        status: t.status || "aguardando", titulo: true,
+      };
+    }) : p.valorRecebido > 0 ? [{
       id: p.id, data: p.data, forma: forma + (p.formaPagamento === "cartao_credito" ? ` · ${p.parcelasCartao || 1}x` : ""),
       referencia: "", titular: "", documentoTitular: "", valor: ratear(p.valorRecebido, p.statusPagamento), status: p.statusPagamento, titulo: false,
     }] : [];

@@ -33,9 +33,12 @@ for (const formaPagamento of ['cheque_emitente', 'cheque_terceiro', 'duplicata_e
   const pagamento = { ...boleto, formaPagamento, titulos: [{ ...boleto.titulos[0], nomeTitular: '  Tiago Rosa  ' }] };
   assert.equal(demonstrativoOrdem({ ...ordem, pagamentos: [pagamento] }).linhas[0].titular, 'Tiago Rosa');
 }
-for (const [formaPagamento, esperado] of [['cheque_emitente', ''], ['cheque_terceiro', '12.345.678/0001-90'], ['duplicata_emitente', ''], ['duplicata_terceiro', '12.345.678/0001-90']]) {
-  const pagamento = { ...boleto, formaPagamento, titulos: [{ ...boleto.titulos[0], documentoTitular: ' 12.345.678/0001-90 ' }] };
-  assert.equal(demonstrativoOrdem({ ...ordem, pagamentos: [pagamento] }).linhas[0].documentoTitular, esperado);
+for (const [formaPagamento, sigla] of [['cheque_emitente', 'CE'], ['cheque_terceiro', 'CT'], ['duplicata_emitente', 'DE'], ['duplicata_terceiro', 'DT']]) {
+  const pagamento = { ...boleto, formaPagamento, titulos: [{ ...boleto.titulos[0], documentoTitular: ' 12.345.678/0001-90 ' }, { ...boleto.titulos[0], id: '2' }] };
+  const linhas = demonstrativoOrdem({ ...ordem, clienteDocumento: '111.222.333-44', pagamentos: [pagamento] }).linhas;
+  assert.equal(linhas[0].documentoTitular, '12.345.678/0001-90');
+  assert.equal(linhas[1].documentoTitular, formaPagamento.endsWith('_emitente') ? '111.222.333-44' : '');
+  assert.deepEqual(linhas.map(l => l.forma), [`${sigla} 1/2`, `${sigla} 2/2`]);
 }
 for (const formaPagamento of ['pix', 'avista_debito', 'cartao_credito']) {
   for (const data of ['2026-09-10', '2099-12-20']) {
@@ -82,7 +85,7 @@ const demonstrativoHtml = renderToStaticMarkup(React.createElement(demonstrativo
       titulos: [{ id: 'pendente', numeroDocumento: '45', nomeTitular: 'Renan Farias', vencimento: '2026-10-30', valor: 20, status: 'aguardando' }] }],
 } }));
 assert.match(demonstrativoHtml, /<th[^>]*>Situação<\/th><th[^>]*>Valor<\/th>/);
-assert.match(demonstrativoHtml, /CHEQUE EMITENTE · #45 - Renan Farias<\/td><td[^>]*>Aguardando<\/td><td[^>]*>R\$\s*20,00<\/td>/);
+assert.match(demonstrativoHtml, /CE 1\/1 · #45 - Renan Farias<\/td><td[^>]*>Aguardando<\/td><td[^>]*>R\$\s*20,00<\/td>/);
 assert.match(demonstrativoHtml, /<tr><td colSpan="3" class="p-2">TOTAL<\/td><td[^>]*>R\$\s*70,00<\/td><\/tr>/);
 assert.equal((demonstrativoHtml.match(/>TOTAL<\/td>/g) || []).length, 2);
 for (const rotulo of ['TOTAL', 'PAGO', 'DEVEDOR', 'BÔNUS']) assert.ok(demonstrativoHtml.includes(`>${rotulo}</span>`));

@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## 1.52.2 — 15/12/2026
+
+- Demonstrativo da ordem › **Pagamentos registrados**: cheques e duplicatas aparecem com sigla e parcela — **CE** (cheque emitente), **CT** (cheque terceiro), **DE** (duplicata emitente) e **DT** (duplicata terceiro), ex.: "DE 3/8". O **CPF/CNPJ** de quem responde pelo título aparece logo abaixo, inclusive no emitente. Uma legenda das siglas fica abaixo da tabela.
+
 ## 1.52.1 — 12/12/2026
 
 - Automação de cobrança › **Próximos envios** agora é uma tabela: cada cliente numa linha e os próximos dias nas colunas, com um sinal verde nos dias em que o aviso sai. A coluna de hoje mostra a situação do envio. Quem tem dias fixos aparece como "às Ter, Qui".

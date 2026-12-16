@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## 1.52.3 — 16/12/2026
+
+- Recebimento com cheques ou boletos: a grade agora aceita **até 36 linhas** por pagamento (antes eram 12). A divisão automática reparte o valor entre todas as linhas, e o recibo impresso continua na página seguinte quando passa de uma folha.
+
 ## 1.52.2 — 15/12/2026
 
 - Demonstrativo da ordem › **Pagamentos registrados**: cheques e duplicatas aparecem com sigla e parcela — **CE** (cheque emitente), **CT** (cheque terceiro), **DE** (duplicata emitente) e **DT** (duplicata terceiro), ex.: "DE 3/8". O **CPF/CNPJ** de quem responde pelo título aparece logo abaixo, inclusive no emitente. Uma legenda das siglas fica abaixo da tabela.
